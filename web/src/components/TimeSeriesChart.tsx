@@ -27,11 +27,18 @@ echarts.use([
 ]);
 const defaultColors = ["#2563eb", "#f43f5e", "#0d9488", "#7c3aed", "#f97316"];
 const calendarHighlightColor = "#f97316";
+const chartDate = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai" });
+const chartWeekday = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  weekday: "long",
+});
+const chartClock = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  timeStyle: "medium",
+  hourCycle: "h23",
+});
 const time = (value: number) =>
-  new Date(value).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    hour12: false,
-  });
+  `${chartDate.format(value)} ${chartWeekday.format(value)} ${chartClock.format(value)}`;
 const escape = (value: unknown) =>
   String(value).replace(
     /[&<>"']/g,
