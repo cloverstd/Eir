@@ -26,5 +26,5 @@ docker compose run --rm --no-deps -T --entrypoint tar eir czf - -C /data documen
 mv "$backup_dir/documents.tar.gz.tmp" "$backup_dir/documents.tar.gz"
 printf '%s\n' '2' > "$backup_dir/format-version"
 # Application writes and file cleanup stay paused until the snapshot is complete.
-printf '%s\n' 'Eir PostgreSQL custom dump + firmware and medical document files. Configuration/secrets are not included.' > "$backup_dir/README.txt"
+printf '%s\n' 'Eir PostgreSQL custom dump + firmware and medical document files. The database dump includes any saved AI service credentials. Store this backup privately. Deployment environment files are separate.' > "$backup_dir/README.txt"
 echo "Backup saved: $backup_dir"

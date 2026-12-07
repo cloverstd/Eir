@@ -1,3 +1,4 @@
+import { AISettings } from "./aiSettings";
 import { PushSettings, FocusMeasurement } from "./push";
 import { OfflineControls, OfflinePage } from "./offline";
 import { useCallback, useState, useEffect } from "react";
@@ -467,6 +468,7 @@ function App() {
           <FocusMeasurement />
           {page === "offline" && <OfflinePage />}
           <OfflineControls settings={page === "settings"} />
+          {page === "settings" && <AISettings />}
           {page === "settings" && <PushSettings members={members.data} />}
           {page !== "offline" && members.error && (
             <Card className="health-card border-amber-200/80 bg-amber-50/60 py-4">

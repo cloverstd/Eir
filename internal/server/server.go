@@ -22,6 +22,7 @@ import (
 )
 
 type Server struct {
+	aiDrafts                       sync.Map // Short-lived poster drafts, keyed by a random identifier.
 	pushSender                     func(context.Context, json.RawMessage, any) (int, error)
 	Store                          *store.Store
 	Bus                            *messaging.Bus
@@ -121,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	s.lifecycleRoutes(m)
 	s.healthRoutes(m)
 	s.pushRoutes(m)
+	s.aiRoutes(m)
 	m.HandleFunc("GET /api/v1/offline/snapshot", s.offlineSnapshot)
 	m.Handle("/mcp", s.mcpHandler())
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"status": "ok"}) })

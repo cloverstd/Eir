@@ -29,6 +29,9 @@ var deviceNumbersSchema string
 //go:embed push.sql
 var pushSchema string
 
+//go:embed ai.sql
+var aiSchema string
+
 type Store struct {
 	DB          *pgxpool.Pool
 	PushEnabled bool
@@ -82,6 +85,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return e
 	}
 	if _, e = tx.Exec(ctx, pushSchema); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, aiSchema); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)

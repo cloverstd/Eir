@@ -87,3 +87,9 @@ EIR_PUSH_VAPID_SUBJECT=mailto:operator@example.com
 ### PWA 图标更新
 
 当前图标为日漫双人家庭头像，manifest、Apple Touch Icon、favicon 与通知图标统一使用 `icon-anime-v1-*` 版本化路径。应用身份 `id`、`scope` 和 `start_url` 仍为 `/`，保留已有推送订阅及离线数据。打开应用或回到前台后发现新版本，会显示“新版本可用，刷新应用”；点击后启用新的 Service Worker。iOS 主屏幕上的图标更新由系统处理，网页更新并不代表桌面图标已在真机刷新。
+
+### 首页 AI 生图分享
+
+在「系统管理 → AI 服务」分别填写分析和生图服务的 Base URL（例如 `https://api.example.com/v1`）及密钥，点「加载模型」，选择对应能力的模型后保存。两个角色可以共用一个 OpenAI 兼容网关。配置保存在 PostgreSQL 的 `ai_services` 表中，数据库备份包含密钥，应按凭据保管。更换地址时需重新输入原服务使用的密钥。
+
+分析服务需支持 `/models` 和 `/chat/completions`，生图服务需支持 `/models` 和 `/images/generations`。生图可返回 PNG、JPEG、WebP 的 `b64_json`，或允许浏览器跨域读取的 HTTPS 图片 URL。模型的出图尺寸与最终海报尺寸分开，浏览器负责合成 PNG。使用 HTTPS 访问 Eir，可在支持文件分享的浏览器打开系统分享菜单；也可直接下载。

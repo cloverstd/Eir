@@ -1,3 +1,4 @@
+import { AIShareButton } from "./aiShare";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -560,6 +561,7 @@ export function MeasurementsPage({
           </Tabs>
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
             <div className="min-w-36 flex-1 sm:flex-none">{datePicker}</div>
+            <AIShareButton members={members} member={member} query={tableQuery} />
             {member && members.some((m) => m.id === member) && (
               <Button variant="outline" size="sm" className="h-9" asChild>
                 <Link to={`/members/${member}/metrics?kind=waist`}>
