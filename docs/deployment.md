@@ -90,6 +90,6 @@ EIR_PUSH_VAPID_SUBJECT=mailto:operator@example.com
 
 ### 首页 AI 生图分享
 
-在「系统管理 → AI 服务」分别填写分析和生图服务的 Base URL（例如 `https://api.example.com/v1`）及密钥，点「加载模型」，选择对应能力的模型后保存。两个角色可以共用一个 OpenAI 兼容网关。配置保存在 PostgreSQL 的 `ai_services` 表中，数据库备份包含密钥，应按凭据保管。更换地址时需重新输入原服务使用的密钥。
+在「系统管理 → AI 服务」分别填写分析和生图服务的 Base URL（例如 `https://api.example.com/v1`）及密钥，点「加载模型」，选择对应能力的模型后保存。也可直接填写服务商提供的模型 ID 后保存，适用于未提供模型列表的网关。两个角色可以共用一个 OpenAI 兼容网关。配置保存在 PostgreSQL 的 `ai_services` 表中，数据库备份包含密钥，应按凭据保管。更换地址时需重新输入原服务使用的密钥。
 
 分析服务需支持 `/models` 和 `/chat/completions`，生图服务需支持 `/models` 和 `/images/generations`。生图可返回 PNG、JPEG、WebP 的 `b64_json`，或允许浏览器跨域读取的 HTTPS 图片 URL。模型的出图尺寸与最终海报尺寸分开，浏览器负责合成 PNG。使用 HTTPS 访问 Eir，可在支持文件分享的浏览器打开系统分享菜单；也可直接下载。

@@ -105,6 +105,10 @@ func (s *Server) aiServiceAction(w http.ResponseWriter, r *http.Request) {
 		bad(w, e.Error())
 		return
 	}
+	if listing.Data == nil {
+		bad(w, "模型列表缺少 data 数组，请检查 API Base URL 是否指向兼容接口")
+		return
+	}
 	ids := []string{}
 	for _, m := range listing.Data {
 		if m.ID != "" {
@@ -157,8 +161,22 @@ func (cfg aiService) call(ctx context.Context, path string, payload, out any) er
 		}
 		return fmt.Errorf("AI 服务返回 HTTP %d，请检查模型、密钥和服务地址", resp.StatusCode)
 	}
-	if e = json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out); e != nil {
-		return errors.New("AI 服务响应格式无效或过大")
+	const maxResponse = 32 << 20
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if e != nil {
+		return errors.New("读取 AI 服务响应失败，请重试")
+	}
+	if len(raw) > maxResponse {
+		return errors.New("AI 服务响应超过 32 MiB 上限")
+	}
+	if e = json.Unmarshal(raw, out); e != nil {
+		if path == "models" {
+			if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+				return errors.New("模型列表接口返回了网页，请检查 API Base URL 是否包含服务要求的路径（例如 /v1）")
+			}
+			return errors.New("模型列表响应格式无效，请检查 API Base URL 和服务的模型列表接口")
+		}
+		return fmt.Errorf("AI 接口 %s 的响应格式无效", path)
 	}
 	return nil
 }

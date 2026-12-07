@@ -56,13 +56,13 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
     setBusy(true);
     setMessage("");
     try {
-      const payload = { base_url: base.trim(), api_key: key, model };
+      const payload = { base_url: base.trim(), api_key: key, model: model.trim() };
       if (save) {
         await aiRequest("services/" + config.role, "PUT", payload);
         setSaved({
           ...saved,
           base_url: payload.base_url,
-          model,
+          model: payload.model,
           has_key: !!key || saved.has_key,
         });
         setKey("");
@@ -74,11 +74,11 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
           payload,
         );
         setModels(list);
-        setModel(list.includes(model) ? model : list[0] || "");
+        setModel(model || list[0] || "");
         setMessage(list.length ? "" : "服务未返回可用模型");
       }
     } catch (err) {
-      setMessage(errorMessage(err));
+      setMessage(errorMessage(err) + (save ? "" : "。也可手动填写模型 ID 后保存。"));
     } finally {
       setBusy(false);
     }
@@ -118,16 +118,15 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 text-sm">
           默认模型
-          <select
-            className={fieldClass}
+          <Input
+            list={config.role + "-model-options"}
             value={model}
+            placeholder="输入或选择模型 ID"
             onChange={(e) => setModel(e.target.value)}
-          >
-            {!model && <option value="">请选择</option>}
-            {[...new Set([model, ...models])].filter(Boolean).map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
+          />
+          <datalist id={config.role + "-model-options"}>
+            {models.map((m) => <option key={m} value={m} />)}
+          </datalist>
         </label>
         <Button
           variant="outline"
@@ -139,7 +138,7 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
       </div>
       <Button
         size="sm"
-        disabled={!model || !base.trim()}
+        disabled={!model.trim() || !base.trim()}
         onClick={() => submit(true)}
       >
         保存配置
