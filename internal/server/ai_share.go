@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -70,21 +71,44 @@ type posterDraft struct {
 
 const analysisInstruction = "分析下方单个成员的测量记录（上海时间）。仅依据数据，引用具体日期或数值。单次测量只描述现状，证据不足就说明。不要从升降推断健康改善，不做诊断、处方或因果判断。仅返回一个 JSON 对象：positive（积极观察）和 attention（值得关注）各为最多50字的中文短句，prompt 为最多300字的无文字健康插画构图描述。"
 
-func (cfg aiService) analyze(ctx context.Context, input string) (posterAnalysis, error) {
-	var result posterAnalysis
+// Reject explicit age or birth details in text intended for the shared poster.
+var ageReference = regexp.MustCompile(`(?i)年龄|年齡|[岁歲]|出生|生日|生于|生於|芳龄|周龄|月龄|年生|\b(age[d]?|birthday|birth|born|dob)\b|years?[- ]old|y/?o\b`)
+
+func (cfg aiService) chat(ctx context.Context, instruction, input string) (string, error) {
 	var res struct {
 		Choices []struct{ Message struct{ Content string } }
 	}
-	err := cfg.call(ctx, "chat/completions", map[string]any{"model": cfg.Model, "messages": []map[string]string{{"role": "system", "content": analysisInstruction}, {"role": "user", "content": input}}}, &res)
+	payload := map[string]any{"model": cfg.Model, "messages": []map[string]string{{"role": "system", "content": strings.TrimSpace(cfg.ExtraPrompt + "\n" + instruction)}, {"role": "user", "content": input}}}
+	if cfg.Reasoning != "" {
+		payload["reasoning_effort"] = cfg.Reasoning
+	}
+	if cfg.Temperature != nil {
+		payload["temperature"] = *cfg.Temperature
+	}
+	if cfg.TopP != nil {
+		payload["top_p"] = *cfg.TopP
+	}
+	if err := cfg.call(ctx, "chat/completions", payload, &res); err != nil {
+		return "", err
+	}
+	if len(res.Choices) == 0 {
+		return "", errors.New("分析模型未返回内容")
+	}
+	content := strings.TrimSpace(res.Choices[0].Message.Content)
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(content, "```json"), "```"), "```")), nil
+}
+
+func (cfg aiService) analyze(ctx context.Context, input string) (posterAnalysis, error) {
+	var result posterAnalysis
+	content, err := cfg.chat(ctx, analysisInstruction+"所有输出均供分享，禁止提及或推测年龄、生日或出生年月。", input)
 	if err != nil {
 		return result, err
 	}
-	if len(res.Choices) > 0 {
-		content := strings.TrimSpace(res.Choices[0].Message.Content)
-		content = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(content, "```json"), "```"), "```"))
-		if json.Unmarshal([]byte(content), &result) == nil && strings.TrimSpace(result.Positive) != "" && strings.TrimSpace(result.Attention) != "" && strings.TrimSpace(result.Prompt) != "" && utf8.RuneCountInString(result.Positive) <= 100 && utf8.RuneCountInString(result.Attention) <= 100 && utf8.RuneCountInString(result.Prompt) <= 1000 {
-			return result, nil
+	if json.Unmarshal([]byte(content), &result) == nil && strings.TrimSpace(result.Positive) != "" && strings.TrimSpace(result.Attention) != "" && strings.TrimSpace(result.Prompt) != "" && utf8.RuneCountInString(result.Positive) <= 100 && utf8.RuneCountInString(result.Attention) <= 100 && utf8.RuneCountInString(result.Prompt) <= 1000 {
+		if ageReference.MatchString(result.Positive + " " + result.Attention + " " + result.Prompt) {
+			return posterAnalysis{}, errors.New("模型输出包含年龄信息，请重试")
 		}
+		return result, nil
 	}
 	return result, errors.New("分析模型未返回有效的简短观察和插画提示，请重试或更换模型")
 }
@@ -159,6 +183,7 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	latest := map[string]posterReading{}
 	var lines []string
+	var lastAt time.Time
 	zone := time.FixedZone("Asia/Shanghai", 8*3600)
 	for rows.Next() {
 		var p posterReading
@@ -166,6 +191,7 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
+		lastAt = p.At
 		latest[p.Metric] = p
 		lines = append(lines, fmt.Sprintf("%s %s %s %s", p.At.In(zone).Format(time.RFC3339Nano), p.Metric, p.Value, p.Unit))
 	}
@@ -188,12 +214,36 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 		bad(w, "完整记录超过当前生图模型的提示词上限，请缩短时间范围或减少指标")
 		return
 	}
+	// Only a validated metric identifier crosses from profile-aware analysis into
+	// the public report. Private free text never enters a draft or a canvas.
+	var sex, age string
+	e = s.Store.DB.QueryRow(ctx, `SELECT sex,coalesce(
+ CASE WHEN birth_date <= $2::date THEN extract(year from age($2::date,birth_date))::int::text
+ WHEN birth_date IS NULL AND birth_month <> '' AND birth_month <= to_char($2::date,'YYYY-MM') THEN '约' || extract(year from age($2::date,to_date(birth_month,'YYYY-MM')))::int::text END,'')
+ FROM members WHERE id=$1`, sel.Member, lastAt.In(zone).Format("2006-01-02")).Scan(&sex, &age)
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	if sex != "" || age != "" {
+		data, _ := json.Marshal(latest)
+		focus, err := txt.chat(ctx, "结合性别、最近一次测量时的年龄及各指标最新读数，选择本次最值得关注的一个指标。只返回其英文 metric 标识符，不加标点。缺失资料不得推测。", fmt.Sprintf("性别：%s；年龄：%s\n%s", sex, age, data))
+		if err != nil {
+			bad(w, err.Error())
+			return
+		}
+		if _, ok := latest[focus]; !ok {
+			bad(w, "模型未返回有效的关注指标，请重试")
+			return
+		}
+		header += "；请重点解读指标：" + focus
+	}
 	report, e := analyzeReadings(ctx, txt, header, lines)
 	if e != nil {
 		bad(w, e.Error())
 		return
 	}
-	prompt := report.Prompt + "\n" + raw
+	prompt := strings.TrimSpace(img.ExtraPrompt + "\n" + report.Prompt + "\n" + raw + "\n画面不得包含年龄、生日、出生年月或文字。")
 	if limit > 0 && utf8.RuneCountInString(prompt) > limit {
 		bad(w, "完整提示词超过生图模型上限，请缩短时间范围")
 		return

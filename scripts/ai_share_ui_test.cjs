@@ -26,6 +26,20 @@ async function main() {
             },
           });
         });
+      if (width === 390) {
+        await page.goto(base + "/settings");
+        const form = page.getByRole("group", { name: "分析模型", exact: true });
+        await form.getByLabel("深度思考（推理强度）").selectOption("high");
+        await form.getByLabel("温度（0–2）").fill("0");
+        await form.getByLabel("Top P（0–1）").fill("0.8");
+        await form.getByLabel("分析模型额外提示词").fill("分析偏好：按日期说明");
+        await form.getByRole("button", { name: "保存配置" }).click();
+        await form.getByText("已保存").waitFor();
+        await page.reload();
+        await form.getByLabel("分析模型额外提示词").waitFor();
+        assert.equal(await form.getByLabel("分析模型额外提示词").inputValue(), "分析偏好：按日期说明");
+        assert.equal(await form.getByLabel("温度（0–2）").inputValue(), "0");
+      }
       const params = new URLSearchParams({
         period: "all",
         zoom_from: "2026-01-01T16:00:00Z",
@@ -52,6 +66,14 @@ async function main() {
       );
       for (const name of ["血压", "腰围", "心率"])
         await dlg.getByLabel(name, { exact: true }).check();
+      for (const [endpoint, completed] of [["analysis", 0], ["image", 1]]) {
+        await page.route("**/api/v1/ai/" + endpoint, async (route) => {
+          const bar = dlg.getByRole("progressbar");
+          await bar.waitFor();
+          assert.equal(await bar.getAttribute("value"), String(completed));
+          await route.continue();
+        });
+      }
       const pending = page.waitForRequest((r) =>
         r.url().endsWith("/ai/analysis"),
       );
@@ -64,6 +86,7 @@ async function main() {
       await img.waitFor({ timeout: 20000 }).catch(async (e) => {
         throw new Error((await dlg.innerText()) + " " + e.message);
       });
+      assert.equal(await dlg.getByRole("progressbar").getAttribute("value"), "3");
       const download = page.waitForEvent("download");
       await dlg.getByRole("link", { name: "下载 PNG" }).click();
       const png = await fs.readFile(await (await download).path());

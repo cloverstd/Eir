@@ -8,6 +8,10 @@ export interface ServiceConfig {
   base_url: string;
   model: string;
   has_key: boolean;
+  extra_prompt: string;
+  reasoning_effort: string;
+  temperature: number | null;
+  top_p: number | null;
 }
 export const serviceNames = { text: "分析模型", image: "生图模型" };
 export const fieldClass =
@@ -52,11 +56,22 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
     [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
+  const [prompt, setPrompt] = useState(config.extra_prompt ?? "");
+  const [effort, setEffort] = useState(config.reasoning_effort ?? "");
+  const [temperature, setTemperature] = useState(config.temperature?.toString() ?? "");
+  const [topP, setTopP] = useState(config.top_p?.toString() ?? "");
   async function submit(save: boolean) {
     setBusy(true);
     setMessage("");
     try {
-      const payload = { base_url: base.trim(), api_key: key, model: model.trim() };
+      const payload = { base_url: base.trim(), api_key: key, model: model.trim(),
+        extra_prompt: prompt.trim(),
+        ...(config.role === "text" && {
+          reasoning_effort: effort,
+          temperature: temperature === "" ? null : Number(temperature),
+          top_p: topP === "" ? null : Number(topP),
+        }),
+      };
       if (save) {
         await aiRequest("services/" + config.role, "PUT", payload);
         setSaved({
@@ -136,6 +151,31 @@ function ServiceForm({ config }: { config: ServiceConfig }) {
           加载模型
         </Button>
       </div>
+      <label className="grid gap-1 text-sm">
+        {serviceNames[config.role]}额外提示词
+        <textarea className={fieldClass} rows={3} value={prompt}
+          placeholder={config.role === "text" ? "例如：优先描述持续出现的变化" : "例如：使用柔和的自然光"}
+          onChange={(e) => setPrompt(e.target.value)} />
+      </label>
+      {config.role === "text" && (
+        <div className="grid gap-3">
+          <label className="grid gap-1 text-sm">
+            深度思考（推理强度）
+            <select className={fieldClass} value={effort} onChange={(e) => setEffort(e.target.value)}>
+              <option value="">模型默认</option>
+              {["none", "minimal", "low", "medium", "high", "xhigh"].map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid gap-1 text-sm">温度（0–2）
+              <Input type="number" min="0" max="2" step="any" placeholder="模型默认" value={temperature} onChange={(e) => setTemperature(e.target.value)} />
+            </label>
+            <label className="grid gap-1 text-sm">Top P（0–1）
+              <Input type="number" min="0" max="1" step="any" placeholder="模型默认" value={topP} onChange={(e) => setTopP(e.target.value)} />
+            </label>
+          </div>
+        </div>
+      )}
       <Button
         size="sm"
         disabled={!model.trim() || !base.trim()}

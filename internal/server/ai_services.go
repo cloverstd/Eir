@@ -15,14 +15,18 @@ import (
 )
 
 type aiService struct {
-	BaseURL string `json:"base_url"`
-	Key     string `json:"api_key"`
-	Model   string `json:"model"`
+	BaseURL     string   `json:"base_url"`
+	Key         string   `json:"api_key"`
+	Model       string   `json:"model"`
+	ExtraPrompt string   `json:"extra_prompt"`
+	Reasoning   string   `json:"reasoning_effort"`
+	Temperature *float64 `json:"temperature"`
+	TopP        *float64 `json:"top_p"`
 }
 
 func (s *Server) aiRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ai/services", func(w http.ResponseWriter, r *http.Request) {
-		s.list(w, r, "SELECT role, base_url, model, api_key<>'' AS has_key FROM ai_services ORDER BY role")
+		s.list(w, r, "SELECT role, base_url, model, extra_prompt, reasoning_effort, temperature, top_p, api_key<>'' AS has_key FROM ai_services ORDER BY role")
 	})
 	m.HandleFunc("PUT /api/v1/ai/services/{role}", s.aiServiceAction)
 	m.HandleFunc("POST /api/v1/ai/services/{role}/models", s.aiServiceAction)
@@ -64,7 +68,7 @@ func (s *Server) aiServiceAction(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var cfg aiService
-	e = tx.QueryRow(ctx, "SELECT base_url,api_key,model FROM ai_services WHERE role=$1 FOR UPDATE", role).Scan(&cfg.BaseURL, &cfg.Key, &cfg.Model)
+	e = tx.QueryRow(ctx, "SELECT base_url,api_key,model,extra_prompt,reasoning_effort,temperature,top_p FROM ai_services WHERE role=$1 FOR UPDATE", role).Scan(&cfg.BaseURL, &cfg.Key, &cfg.Model, &cfg.ExtraPrompt, &cfg.Reasoning, &cfg.Temperature, &cfg.TopP)
 	if e != nil {
 		fail(w, e)
 		return
@@ -77,11 +81,19 @@ func (s *Server) aiServiceAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == "PUT" {
+		if !slices.Contains([]string{"", "none", "minimal", "low", "medium", "high", "xhigh"}, cfg.Reasoning) || (cfg.Temperature != nil && (*cfg.Temperature < 0 || *cfg.Temperature > 2)) || (cfg.TopP != nil && (*cfg.TopP < 0 || *cfg.TopP > 1)) {
+			bad(w, "请检查推理强度、温度和 Top P 范围")
+			return
+		}
+		if role == "image" && (cfg.Reasoning != "" || cfg.Temperature != nil || cfg.TopP != nil || ageReference.MatchString(cfg.ExtraPrompt)) {
+			bad(w, "生图配置仅支持不含年龄信息的额外提示词")
+			return
+		}
 		if cfg.Model == "" {
 			bad(w, "请选择默认模型")
 			return
 		}
-		_, e = tx.Exec(ctx, "UPDATE ai_services SET base_url=$2,api_key=$3,model=$4 WHERE role=$1", role, cfg.BaseURL, cfg.Key, cfg.Model)
+		_, e = tx.Exec(ctx, "UPDATE ai_services SET base_url=$2,api_key=$3,model=$4,extra_prompt=$5,reasoning_effort=$6,temperature=$7,top_p=$8 WHERE role=$1", role, cfg.BaseURL, cfg.Key, cfg.Model, cfg.ExtraPrompt, cfg.Reasoning, cfg.Temperature, cfg.TopP)
 		if e == nil {
 			e = tx.Commit(ctx)
 		}
@@ -121,7 +133,7 @@ func (s *Server) aiServiceAction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) savedAI(ctx context.Context, role string) (aiService, error) {
 	var cfg aiService
-	err := s.Store.DB.QueryRow(ctx, "SELECT base_url,api_key,model FROM ai_services WHERE role=$1", role).Scan(&cfg.BaseURL, &cfg.Key, &cfg.Model)
+	err := s.Store.DB.QueryRow(ctx, "SELECT base_url,api_key,model,extra_prompt,reasoning_effort,temperature,top_p FROM ai_services WHERE role=$1", role).Scan(&cfg.BaseURL, &cfg.Key, &cfg.Model, &cfg.ExtraPrompt, &cfg.Reasoning, &cfg.Temperature, &cfg.TopP)
 	return cfg, err
 }
 

@@ -221,6 +221,7 @@ function ShareDialog({
       if (!ctl.signal.aborted) setStage("");
     }
   }
+  const completed = result ? 3 : art ? 2 : draft ? 1 : 0;
   const canShare = result && navigator.canShare?.({ files: [result.file] });
   return (
     <Dialog
@@ -232,6 +233,13 @@ function ShareDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>AI 生图分享</DialogTitle>
         <DialogDescription>{range} · 上海时间</DialogDescription>
+        {(stage || draft || result) && (
+          <div className="grid gap-1 text-sm" role="status">
+            <span>{stage || (result ? "海报已生成" : "等待重试")} · 已完成 {completed}/3 步</span>
+            <progress className="h-2 w-full accent-primary" max={3} value={completed}
+              aria-label="分享图生成进度" />
+          </div>
+        )}
         {result ? (
           <>
             <img
@@ -379,13 +387,13 @@ function ShareDialog({
               )}
             </fieldset>
             <p className="text-xs leading-5 text-muted-foreground">
-              生成时，所选成员在此期间的勾选指标记录将发送给分析和生图服务。分享图不显示成员姓名。
+              生成时，所选成员在此期间的勾选指标记录将发送给分析和生图服务。性别和测量时的年龄仅供分析模型选择关注指标。分享图隐藏姓名和年龄。
             </p>
             <Button
               disabled={!!stage || !ready || !member || !metrics.length}
               onClick={generate}
             >
-              {stage || (art ? "重试排版" : draft ? "重试生图" : "生成分享图")}
+              {stage ? "生成中…" : (art ? "重试排版" : draft ? "重试生图" : "生成分享图")}
             </Button>
           </>
         )}

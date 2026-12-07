@@ -18,7 +18,7 @@ import (
 )
 
 func TestAIKeyBoundToServiceURL(t *testing.T) {
-	saved := aiService{"https://example.test/v1", "test-secret", "first"}
+	saved := aiService{BaseURL: "https://example.test/v1", Key: "test-secret", Model: "first"}
 	for _, addr := range []string{"https://other.test/v1", "https://example.test/other", "file:///tmp/file", "https://someone@example.test/v1"} {
 		if _, e := mergeAIConfig(saved, aiService{BaseURL: addr}); e == nil {
 			t.Fatalf("accepted %s", addr)
@@ -56,10 +56,11 @@ func TestAIPosterIntegration(t *testing.T) {
 	}
 	insert("INSERT INTO members(id,name) VALUES($1,'分享甲'),($2,'分享乙')", member, other)
 	defer db.DB.Exec(ctx, "DELETE FROM members WHERE id IN ($1,$2)", member, other)
+	insert("UPDATE members SET sex='female', birth_month='1990-02' WHERE id=$1", member)
 	insert(`INSERT INTO manual_observations(member_id,kind,value,unit,measured_at,notes)
  SELECT $1,'waist',80+n/100.0,'cm','2026-01-01T16:00Z'::timestamptz+n*interval '1 minute','private note' FROM generate_series(0,101)n`, member)
 	insert(`INSERT INTO manual_observations(member_id,kind,value,unit,measured_at) VALUES ($1,'waist',999,'cm','2026-01-01T15:59Z'),($1,'waist',999,'cm','2026-01-02T16:00Z'),($2,'waist',999,'cm','2026-01-01T16:00Z'),($1,'weight',999,'kg','2026-01-01T16:00Z')`, member, other)
-	var chats, images, readings atomic.Int32
+	var chats, profiles, images, readings atomic.Int32
 	var failNext atomic.Bool
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9S8AAAAASUVORK5CYII="
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +73,9 @@ func TestAIPosterIntegration(t *testing.T) {
 		case "/v1/chat/completions", "/v1/images/generations":
 			var payload struct {
 				Model, Prompt string
+				Reasoning     string `json:"reasoning_effort"`
+				Temperature   *float64
+				TopP          *float64 `json:"top_p"`
 				Messages      []struct{ Content string }
 			}
 			if e := json.NewDecoder(r.Body).Decode(&payload); e != nil {
@@ -89,10 +93,27 @@ func TestAIPosterIntegration(t *testing.T) {
 				t.Error("selection leaked")
 			}
 			if len(payload.Messages) > 0 {
+				if payload.Reasoning != "high" || payload.Temperature == nil || *payload.Temperature != 0 || payload.TopP == nil || *payload.TopP != 0.8 || !strings.Contains(payload.Messages[0].Content, "分析偏好") {
+					t.Error("missing analysis options")
+				}
+				if strings.Contains(text, "性别：") {
+					if !strings.Contains(text, "female；年龄：约35") || strings.Contains(text, "1990") {
+						t.Error("incorrect private age context")
+					}
+					profiles.Add(1)
+					respond(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "waist"}}}})
+					return
+				}
+				if !strings.Contains(text, "重点解读指标：waist") {
+					t.Error("missing profile focus")
+				}
 				chats.Add(1)
 				readings.Add(int32(strings.Count(text, " waist ")))
 				respond(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"positive":"区间内有持续记录。","attention":"请结合更多记录观察。","prompt":"清晨的水彩花园"}`}}}})
 			} else {
+				if !strings.Contains(text, "插画偏好") || strings.Contains(text, "分析偏好") || strings.Contains(text, "female") || strings.Contains(text, "约35") || strings.Contains(text, "1990") || payload.Temperature != nil || payload.TopP != nil || payload.Reasoning != "" {
+					t.Error("incorrect image context")
+				}
 				images.Add(1)
 				if payload.Model == "override" && strings.Count(text, " waist ") != 102 {
 					t.Error("incomplete image prompt")
@@ -127,8 +148,17 @@ func TestAIPosterIntegration(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		defer db.DB.Exec(ctx, "UPDATE ai_services SET base_url=$2,api_key=$3,model=$4 WHERE role=$1", role, prev.BaseURL, prev.Key, prev.Model)
-		cfg := aiService{mock.URL + "/v1", "synthetic", "mock-model"}
+		defer db.DB.Exec(ctx, "UPDATE ai_services SET base_url=$2,api_key=$3,model=$4,extra_prompt=$5,reasoning_effort=$6,temperature=$7,top_p=$8 WHERE role=$1", role, prev.BaseURL, prev.Key, prev.Model, prev.ExtraPrompt, prev.Reasoning, prev.Temperature, prev.TopP)
+		cfg := aiService{BaseURL: mock.URL + "/v1", Key: "synthetic", Model: "mock-model"}
+		if role == "text" {
+			temp, topP := 0.0, 0.8
+			cfg.Reasoning = "high"
+			cfg.Temperature = &temp
+			cfg.TopP = &topP
+			cfg.ExtraPrompt = "分析偏好"
+		} else {
+			cfg.ExtraPrompt = "插画偏好"
+		}
 		request("POST", "services/"+role+"/models", cfg, 200)
 		request("PUT", "services/"+role, cfg, 204)
 	}
@@ -151,7 +181,7 @@ func TestAIPosterIntegration(t *testing.T) {
 	draft := map[string]string{"draft_id": result.ID}
 	request("POST", "image", draft, 400)
 	request("POST", "image", draft, 200)
-	if chats.Load() != 3 || images.Load() != 2 || readings.Load() != 102 {
+	if profiles.Load() != 1 || chats.Load() != 3 || images.Load() != 2 || readings.Load() != 102 {
 		t.Fatalf("unexpected call counts: %d %d %d", chats.Load(), images.Load(), readings.Load())
 	}
 	// Add a valid body record, a later invalid estimate and a cuff reading.

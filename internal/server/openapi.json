@@ -4037,6 +4037,35 @@
                       },
                       "has_key": {
                         "type": "boolean"
+                      },
+                      "extra_prompt": {
+                        "type": "string",
+                        "description": "此角色的附加提示词。"
+                      },
+                      "reasoning_effort": {
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "none",
+                          "minimal",
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh"
+                        ],
+                        "description": "仅分析服务。空字符串使用模型默认值。"
+                      },
+                      "temperature": {
+                        "type": "number",
+                        "nullable": true,
+                        "minimum": 0,
+                        "maximum": 2
+                      },
+                      "top_p": {
+                        "type": "number",
+                        "nullable": true,
+                        "minimum": 0,
+                        "maximum": 1
                       }
                     }
                   }
@@ -6211,6 +6240,35 @@
             "type": "string",
             "writeOnly": true,
             "description": "留空保留同一地址的密钥。"
+          },
+          "extra_prompt": {
+            "type": "string",
+            "description": "此角色的附加提示词。"
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "",
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "description": "仅分析服务。空字符串使用模型默认值。"
+          },
+          "temperature": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 2
+          },
+          "top_p": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1
           }
         }
       },
