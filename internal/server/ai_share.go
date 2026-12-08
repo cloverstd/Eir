@@ -72,7 +72,7 @@ type posterDraft struct {
 const analysisInstruction = "分析下方单个成员的测量记录（上海时间）。仅依据数据，引用具体日期或数值。单次测量只描述现状，证据不足就说明。不要从升降推断健康改善，不做诊断、处方或因果判断。仅返回一个 JSON 对象：positive（积极观察）和 attention（值得关注）各为最多50字的中文短句，prompt 为最多300字的无文字健康插画构图描述。"
 
 // Reject explicit age or birth details in text intended for the shared poster.
-var ageReference = regexp.MustCompile(`(?i)年龄|年齡|[岁歲]|出生|生日|生于|生於|芳龄|周龄|月龄|年生|\b(age[d]?|birthday|birth|born|dob)\b|years?[- ]old|y/?o\b`)
+var ageReference = regexp.MustCompile(`(?i)年龄|年齡|[岁歲]|出生|生日|生于|生於|芳龄|周龄|月龄|年生|\b(age[d]?|birthday|birth|born|dob)\b|years?[- ]old|(?:\b|[0-9])y/?o\b`)
 
 func (cfg aiService) chat(ctx context.Context, instruction, input string) (string, error) {
 	var res struct {
@@ -99,18 +99,27 @@ func (cfg aiService) chat(ctx context.Context, instruction, input string) (strin
 }
 
 func (cfg aiService) analyze(ctx context.Context, input string) (posterAnalysis, error) {
-	var result posterAnalysis
-	content, err := cfg.chat(ctx, analysisInstruction+"所有输出均供分享，禁止提及或推测年龄、生日或出生年月。", input)
-	if err != nil {
-		return result, err
-	}
-	if json.Unmarshal([]byte(content), &result) == nil && strings.TrimSpace(result.Positive) != "" && strings.TrimSpace(result.Attention) != "" && strings.TrimSpace(result.Prompt) != "" && utf8.RuneCountInString(result.Positive) <= 100 && utf8.RuneCountInString(result.Attention) <= 100 && utf8.RuneCountInString(result.Prompt) <= 1000 {
-		if ageReference.MatchString(result.Positive + " " + result.Attention + " " + result.Prompt) {
-			return posterAnalysis{}, errors.New("模型输出包含年龄信息，请重试")
+	instruction := analysisInstruction + "只写测量观察和可见景物，省略所有年龄、生日或出生年月相关内容，也不要复述这些限制。"
+	for attempt := 0; attempt < 2; attempt++ {
+		content, err := cfg.chat(ctx, instruction, input)
+		if err != nil {
+			return posterAnalysis{}, err
+		}
+		var result posterAnalysis
+		if json.Unmarshal([]byte(content), &result) != nil || strings.TrimSpace(result.Positive) == "" || strings.TrimSpace(result.Attention) == "" || strings.TrimSpace(result.Prompt) == "" || utf8.RuneCountInString(result.Positive) > 100 || utf8.RuneCountInString(result.Attention) > 100 || utf8.RuneCountInString(result.Prompt) > 1000 {
+			return posterAnalysis{}, errors.New("分析模型未返回有效的简短观察和插画提示，请重试或更换模型")
+		}
+		if ageReference.MatchString(result.Positive) || ageReference.MatchString(result.Attention) {
+			instruction += "重新撰写两条观察，只描述记录中的测量日期和数值。"
+			continue
+		}
+		if ageReference.MatchString(result.Prompt) {
+			// The image request supplies the selected style, format and readings separately.
+			result.Prompt = "以自然景物表现健康记录，主体居中，画面简洁。"
 		}
 		return result, nil
 	}
-	return result, errors.New("分析模型未返回有效的简短观察和插画提示，请重试或更换模型")
+	return posterAnalysis{}, errors.New("分析模型连续两次在观察中提及年龄相关内容，请调整分析提示词或更换模型")
 }
 
 func analyzeReadings(ctx context.Context, cfg aiService, header string, lines []string) (posterAnalysis, error) {

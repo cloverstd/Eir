@@ -230,3 +230,37 @@ func TestAIPosterIntegration(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzePosterAgeReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name, observation, prompt string
+		recoverOnRetry, wantError bool
+		wantCalls                 int32
+	}{
+		{"composition restriction", "连续记录腰围", "不标注年龄，背景为花园", false, false, 1},
+		{"explicit age in composition", "连续记录腰围", "35岁的跑者", false, false, 1},
+		{"ordinary place name", "连续记录腰围", "Tokyo skyline", false, false, 1},
+		{"retry observation", "成员35岁", "花园", true, false, 2},
+		{"persistent age", "成员35yo", "花园", false, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				observation := tc.observation
+				if calls.Add(1) == 2 && tc.recoverOnRetry {
+					observation = "连续记录腰围"
+				}
+				b, _ := json.Marshal(posterAnalysis{observation, "继续观察", tc.prompt})
+				respond(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(b)}}}})
+			}))
+			defer mock.Close()
+			result, err := (aiService{BaseURL: mock.URL}).analyze(context.Background(), "腰围 80 cm")
+			if (err != nil) != tc.wantError || calls.Load() != tc.wantCalls {
+				t.Fatalf("calls=%d err=%v", calls.Load(), err)
+			}
+			if !tc.wantError && (result.Positive != "连续记录腰围" || result.Prompt == "" || ageReference.MatchString(result.Prompt) || (tc.prompt == "Tokyo skyline" && result.Prompt != tc.prompt)) {
+				t.Fatalf("unexpected report: %+v", result)
+			}
+		})
+	}
+}
