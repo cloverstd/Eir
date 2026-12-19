@@ -38,6 +38,32 @@ func ValidateMetric(kind string, value float64, secondary *float64) error {
 	return nil
 }
 
+// A missing timing is valid for legacy observations and clients.
+func ValidateGlucose(kind string, timing, meal *string) error {
+	if timing == nil && meal == nil {
+		return nil
+	}
+	if kind != "blood_glucose" {
+		return errors.New("仅血糖记录可填写血糖时段和餐次")
+	}
+	if timing == nil {
+		return errors.New("填写餐次时请选择餐后时段")
+	}
+	switch *timing {
+	case "fasting":
+		if meal != nil {
+			return errors.New("空腹血糖不能填写餐次")
+		}
+	case "after_1h", "after_2h", "after_3h":
+		if meal != nil && *meal != "breakfast" && *meal != "lunch" && *meal != "dinner" {
+			return errors.New("无效餐次")
+		}
+	default:
+		return errors.New("无效血糖测量时段")
+	}
+	return nil
+}
+
 var HistoryKinds = map[string]bool{"condition": true, "surgery": true, "allergy": true, "medication": true, "family": true}
 
 func ValidDate(s string) bool {

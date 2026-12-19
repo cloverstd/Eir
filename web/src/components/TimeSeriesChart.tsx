@@ -63,6 +63,7 @@ type Props = {
   range?: TimeRange;
   domain?: TimeRange;
   showExtrema?: boolean;
+  individualReadings?: boolean;
   highlightWeekendsAndHolidays?: boolean;
   rightAxis?: { name: string; unit: string };
   accentColor?: string;
@@ -77,6 +78,7 @@ export function TimeSeriesChart({
   range,
   domain,
   showExtrema,
+  individualReadings,
   highlightWeekendsAndHolidays,
   rightAxis,
   accentColor,
@@ -207,6 +209,10 @@ export function TimeSeriesChart({
           bottom: 58,
         },
         legend: {
+          ...(individualReadings && {
+            selectedMode: false,
+            data: plottedSeries.map(({ s }) => s.name),
+          }),
           type: "scroll",
           bottom: 0,
           itemWidth: 14,
@@ -339,10 +345,10 @@ export function TimeSeriesChart({
               type: "line",
               yAxisIndex: rightAxis && s.axis === "right" ? 1 : 0,
               data,
-              showSymbol: s.data.length < 80,
+              showSymbol: individualReadings || s.data.length < 80,
               symbolSize: 6,
               connectNulls: false,
-              smooth: 0.35,
+              smooth: individualReadings ? false : 0.35,
               smoothMonotone: "x",
               itemStyle: { color: lineColor },
               lineStyle: {
@@ -424,6 +430,7 @@ export function TimeSeriesChart({
     memberName,
     reference,
     showExtrema,
+    individualReadings,
     highlightWeekendsAndHolidays,
     rightAxis,
     accentColor,

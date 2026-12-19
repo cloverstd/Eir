@@ -14,29 +14,32 @@ import (
 	"eir/internal/store"
 )
 
-func TestWaistObservationsIntegration(t *testing.T) {
+type observationRequest func(method, path string, body any, status int) map[string]any
+
+func observationFixture(t *testing.T) (*store.Store, string, string, observationRequest) {
+	t.Helper()
 	dsn := os.Getenv("EIR_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires isolated frontend integration database")
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(strings.TrimPrefix(u.Path, "/"), "eir_test_") {
-		t.Fatal("waist integration requires a loopback eir_test_* database")
+		t.Fatal("observation integration requires a loopback eir_test_* database")
 	}
 	ctx := context.Background()
 	db, err := store.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	t.Cleanup(db.DB.Close)
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	member, other := ID(), ID()
-	if _, err := db.DB.Exec(ctx, "INSERT INTO members(id,name) VALUES($1,'Synthetic waist A'),($2,'Synthetic waist B')", member, other); err != nil {
+	if _, err := db.DB.Exec(ctx, "INSERT INTO members(id,name) VALUES($1,'Synthetic metric A'),($2,'Synthetic metric B')", member, other); err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Exec(ctx, "DELETE FROM members WHERE id IN($1,$2)", member, other)
+	t.Cleanup(func() { db.DB.Exec(ctx, "DELETE FROM members WHERE id IN($1,$2)", member, other) })
 	handler := New(db, "http://localhost", t.TempDir(), t.TempDir()).Handler()
 	request := func(method, path string, body any, status int) map[string]any {
 		t.Helper()
@@ -57,6 +60,12 @@ func TestWaistObservationsIntegration(t *testing.T) {
 		}
 		return result
 	}
+	return db, member, other, request
+}
+
+func TestWaistObservationsIntegration(t *testing.T) {
+	db, member, other, request := observationFixture(t)
+	ctx := context.Background()
 	input := func(value float64, at string) map[string]any {
 		return map[string]any{"kind": "waist", "unit": "cm", "value": value, "measured_at": at, "notes": "Synthetic backfill"}
 	}

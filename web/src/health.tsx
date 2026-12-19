@@ -1,3 +1,5 @@
+import { GlucoseFields, GlucoseChart, GlucoseReading } from "./glucose";
+import { glucoseView } from "./glucoseDomain";
 import { isOffline } from "./api";
 import { DateField, DateRangePicker } from "./components/DatePicker";
 import { ConfirmAction } from "./lifecycle";
@@ -33,6 +35,7 @@ import { ProfileFields } from "./body";
 import { memberProfile } from "./bodyDomain";
 import { memberAvatarStyle, memberInitial } from "./lib/metricTheme";
 import {
+  loadObservationSeries,
   metricNames,
   historyNames,
   documentNames,
@@ -232,7 +235,9 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
     [page, setPage] = useQueryState("page", 1),
     [historyPage, setHistoryPage] = useQueryState("history_page", 1),
     [documentPage, setDocumentPage] = useQueryState("document_page", 1);
+  const [timing, setTiming] = useQueryState("glucose_timing", "", ["page"]);
   const [kind, setKind] = useQueryState("kind", "weight", [
+      "glucose_timing",
       "page",
       "stats_page",
       "history_page",
@@ -268,7 +273,9 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
     [preview, setPreview] = useState<Row | null>(null),
     [previewPage, setPreviewPage] = useState(1),
     [text, setText] = useState("");
-  const [newMetric, setNewMetric] = useState("weight"),
+  const [newMetric, setNewMetric] = useState(
+      kind === "blood_glucose" ? kind : "weight",
+    ),
     [newHistory, setNewHistory] = useState("condition"),
     [error, setError] = useState("");
   const member = members.find((m) => m.id === selected);
@@ -278,10 +285,18 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
     ["page", "stats_page"],
   );
   const queryNow = useMemo(() => Date.now(), [period, refresh]);
+  const isGlucose = kind === "blood_glucose";
+  const glucose = useMemo(
+    () => (isGlucose ? glucoseView(rows, timing) : null),
+    [isGlucose, rows, timing],
+  );
+  const visiblePage = glucose
+    ? Math.min(page, Math.max(1, Math.ceil(glucose.readings.length / 50)))
+    : page;
   const query = healthQuery(
     selected,
     kind,
-    page,
+    isGlucose ? 1 : page,
     from,
     to,
     group,
@@ -337,24 +352,35 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
         undefined,
         controller.signal,
       ),
-      api("health/observations?" + query, "GET", undefined, controller.signal),
-      api(
-        "health/statistics?" +
-          healthQuery(
-            selected,
-            kind,
-            statsPage,
-            from,
-            to,
-            group,
-            source,
-            period,
-            queryNow,
-          ).replace("page_size=50", "page_size=200"),
-        "GET",
-        undefined,
-        controller.signal,
-      ),
+      isGlucose
+        ? loadObservationSeries(query, (path) =>
+            api(path, "GET", undefined, controller.signal),
+          ).then((items) => ({ items, total: items.length }))
+        : api(
+            "health/observations?" + query,
+            "GET",
+            undefined,
+            controller.signal,
+          ),
+      isGlucose
+        ? { items: [], total: 0 }
+        : api(
+            "health/statistics?" +
+              healthQuery(
+                selected,
+                kind,
+                statsPage,
+                from,
+                to,
+                group,
+                source,
+                period,
+                queryNow,
+              ).replace("page_size=50", "page_size=200"),
+            "GET",
+            undefined,
+            controller.signal,
+          ),
     ])
       .then(([h, d, o, s]) => {
         if (active) {
@@ -379,6 +405,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
     refresh,
     api,
     query,
+    isGlucose,
     historyPage,
     documentPage,
     historyKind,
@@ -515,6 +542,41 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
   const metric = metrics.find(
     (m) => m.kind === (editMetric?.kind || newMetric),
   );
+  const originalTime = editMetric?.measured_at;
+  const originalMinute = originalTime
+    ? new Date(Date.parse(originalTime) + 28800000).toISOString().slice(0, 16)
+    : undefined;
+  const metricActions = (o: Row) =>
+    o.source === "manual" &&
+    !o.estimated && (
+      <div className="flex flex-wrap items-start gap-2">
+        <Button
+          size="sm"
+          onClick={() => {
+            setEditMetric(o);
+            document
+              .getElementById("metric-form")
+              ?.scrollIntoView({ block: "center" });
+          }}
+          variant="link"
+          className="h-8 px-2"
+        >
+          编辑指标
+        </Button>
+        <ConfirmAction
+          label="删除指标"
+          description="删除这条手动记录？"
+          busy={busy}
+          action={action}
+          run={() =>
+            api(
+              `members/${selected}/observations/${o.source_record_id}`,
+              "DELETE",
+            )
+          }
+        />
+      </div>
+    );
   const saveDoc = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -920,6 +982,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
             </h2>
             <form
               className="grid min-w-0 items-end gap-4 sm:grid-cols-2 [&>button]:justify-self-start"
+              id="metric-form"
               key={editMetric?.id || `new-${metricFormKey}`}
               onSubmit={(e) => {
                 const v = fields(e);
@@ -930,15 +993,28 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                     {
                       kind: v.kind,
                       value: Number(v.value),
+                      ...(v.kind === "blood_glucose" && {
+                        glucose_timing: v.glucose_timing,
+                        meal: v.meal || null,
+                      }),
                       value_secondary: v.value_secondary
                         ? Number(v.value_secondary)
                         : null,
-                      measured_at: new Date(
-                        v.measured_at + ":00+08:00",
-                      ).toISOString(),
+                      // Labelling an existing reading must not truncate its seconds.
+                      measured_at:
+                        originalMinute && v.measured_at === originalMinute
+                          ? originalTime
+                          : new Date(v.measured_at + ":00+08:00").toISOString(),
                       notes: v.notes,
                     },
                   );
+                  if (v.kind === "blood_glucose") {
+                    setNewMetric(v.kind);
+                    if (!isGlucose || (timing && timing !== v.glucose_timing))
+                      setKind(v.kind);
+                    else if (!editMetric) setPage(1);
+                    if (source === "device") setSource("");
+                  }
                   setEditMetric(null);
                   setMetricFormKey((v) => v + 1);
                 }, "指标已保存");
@@ -967,6 +1043,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                 {metric?.unit}）
                 <Input
                   name="value"
+                  inputMode="decimal"
                   type="number"
                   step="any"
                   min={metric?.min}
@@ -975,6 +1052,9 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                   defaultValue={editMetric?.value ?? ""}
                 />
               </Label>
+              {metric?.kind === "blood_glucose" && (
+                <GlucoseFields record={editMetric} />
+              )}
               {metric?.kind === "blood_pressure" && (
                 <Label className="grid min-w-0 gap-2 text-sm">
                   舒张压（mmHg）
@@ -995,15 +1075,8 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                   type="datetime-local"
                   required
                   defaultValue={
-                    editMetric?.measured_at
-                      ? new Date(
-                          new Date(editMetric.measured_at).getTime() + 28800000,
-                        )
-                          .toISOString()
-                          .slice(0, 16)
-                      : new Date(Date.now() + 28800000)
-                          .toISOString()
-                          .slice(0, 16)
+                    originalMinute ??
+                    new Date(Date.now() + 28800000).toISOString().slice(0, 16)
                   }
                 />
               </Label>
@@ -1073,24 +1146,34 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                   }}
                 />
               </Label>
-              <Label className="col-span-2 grid min-w-0 gap-1.5 text-xs text-muted-foreground sm:col-span-1">
-                汇总
-                <SelectField
-                  value={group}
-                  onChange={(e) => setGroup(e.target.value)}
-                >
-                  <option value="day">按日</option>
-                  <option value="week">按周</option>
-                  <option value="month">按月</option>
-                </SelectField>
-              </Label>
+              {!isGlucose && (
+                <Label className="col-span-2 grid min-w-0 gap-1.5 text-xs text-muted-foreground sm:col-span-1">
+                  汇总
+                  <SelectField
+                    value={group}
+                    onChange={(e) => setGroup(e.target.value)}
+                  >
+                    <option value="day">按日</option>
+                    <option value="week">按周</option>
+                    <option value="month">按月</option>
+                  </SelectField>
+                </Label>
+              )}
             </div>
-            <p className="text-xs leading-5 text-muted-foreground">
-              BMI
-              根据体重和当时已记录的身高计算；无历史身高时使用记录当时的成员身高，保存快照后不随资料修改变化。估算值会单独标注。
-            </p>
-            <MetricChart rows={stats} group={group} />
-            {statsTotal > 200 && (
+            {glucose ? (
+              <GlucoseChart
+                series={glucose.series}
+                timing={timing}
+                onChange={setTiming}
+              />
+            ) : (
+              <p className="text-xs leading-5 text-muted-foreground">
+                BMI
+                根据体重和当时已记录的身高计算；无历史身高时使用记录当时的成员身高，保存快照后不随资料修改变化。估算值会单独标注。
+              </p>
+            )}
+            {!isGlucose && <MetricChart rows={stats} group={group} />}
+            {!isGlucose && statsTotal > 200 && (
               <div className="flex flex-wrap items-center justify-end gap-3 py-2 text-xs text-muted-foreground">
                 <Button
                   size="sm"
@@ -1113,81 +1196,80 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                 </Button>
               </div>
             )}
-            <div className="min-w-0 max-w-full overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/35 hover:bg-muted/35">
-                    <TableHead>测量时间</TableHead>
-                    <TableHead>数值</TableHead>
-                    <TableHead>来源与说明</TableHead>
-                    <TableHead>操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((o) => (
-                    <TableRow key={o.id}>
-                      <TableCell className="align-top text-xs sm:text-sm">
-                        {date(o.measured_at)}
-                      </TableCell>
-                      <TableCell className="align-top font-semibold tabular-nums">
-                        {Number(o.value).toFixed(2)}
-                        {o.value_secondary != null
-                          ? ` / ${Number(o.value_secondary).toFixed(2)}`
-                          : ""}{" "}
-                        {o.unit}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <Badge
-                          variant="secondary"
-                          className="rounded-md text-xs font-normal"
-                        >
-                          {o.source === "device" ? "设备采集" : "手动记录"}
-                          {o.estimated ? " · 估算" : ""}
-                          {o.age_approximate ? " · 年龄近似" : ""}
-                        </Badge>
-                        {o.notes && (
-                          <small className="mt-1 block text-xs leading-5 text-muted-foreground">
-                            {o.notes}
-                          </small>
-                        )}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        {o.source === "manual" && !o.estimated && (
-                          <div className="flex flex-wrap items-start gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => setEditMetric(o)}
-                              variant="link"
-                              className="h-8 px-2"
-                            >
-                              编辑指标
-                            </Button>
-                            <ConfirmAction
-                              label="删除指标"
-                              description="删除这条手动记录？"
-                              busy={busy}
-                              action={action}
-                              run={() =>
-                                api(
-                                  `members/${selected}/observations/${o.source_record_id}`,
-                                  "DELETE",
-                                )
-                              }
-                            />
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
+            {glucose ? (
+              <div className="divide-y">
+                {glucose.readings
+                  .slice((visiblePage - 1) * 50, visiblePage * 50)
+                  .map((o) => (
+                    <GlucoseReading
+                      key={o.id}
+                      row={o}
+                      time={date(o.measured_at)}
+                    >
+                      {metricActions(o)}
+                    </GlucoseReading>
                   ))}
-                </TableBody>
-              </Table>
-            </div>
-            {!rows.length && (
+              </div>
+            ) : (
+              <div className="min-w-0 max-w-full overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/35 hover:bg-muted/35">
+                      <TableHead>测量时间</TableHead>
+                      <TableHead>数值</TableHead>
+                      <TableHead>来源与说明</TableHead>
+                      <TableHead>操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows
+                      .filter((o) => o.kind === kind)
+                      .map((o) => (
+                        <TableRow key={o.id}>
+                          <TableCell className="align-top text-xs sm:text-sm">
+                            {date(o.measured_at)}
+                          </TableCell>
+                          <TableCell className="align-top font-semibold tabular-nums">
+                            {Number(o.value).toFixed(2)}
+                            {o.value_secondary != null
+                              ? ` / ${Number(o.value_secondary).toFixed(2)}`
+                              : ""}{" "}
+                            {o.unit}
+                          </TableCell>
+                          <TableCell className="align-top">
+                            <Badge
+                              variant="secondary"
+                              className="rounded-md text-xs font-normal"
+                            >
+                              {o.source === "device" ? "设备采集" : "手动记录"}
+                              {o.estimated ? " · 估算" : ""}
+                              {o.age_approximate ? " · 年龄近似" : ""}
+                            </Badge>
+                            {o.notes && (
+                              <small className="mt-1 block text-xs leading-5 text-muted-foreground">
+                                {o.notes}
+                              </small>
+                            )}
+                          </TableCell>
+                          <TableCell className="align-top">
+                            {metricActions(o)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+            {!(glucose?.readings ?? rows).length && (
               <p className="text-sm leading-6 text-muted-foreground">
                 暂无该指标记录。
               </p>
             )}
-            <Pages page={page} total={total} setPage={setPage} />
+            <Pages
+              page={visiblePage}
+              total={glucose?.readings.length ?? total}
+              setPage={setPage}
+            />
           </Card>
         </>
       )}
@@ -1319,7 +1401,10 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
             </h2>
             <div className="divide-y divide-border/70">
               {documents.map((d) => (
-                <article className="space-y-3 py-4 first:pt-1 last:pb-1" key={d.id}>
+                <article
+                  className="space-y-3 py-4 first:pt-1 last:pb-1"
+                  key={d.id}
+                >
                   <div className="flex items-start gap-3">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
                       <FileText className="size-4" />

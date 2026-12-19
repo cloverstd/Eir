@@ -1,3 +1,5 @@
+import { glucoseTimings } from "./glucoseDomain.ts";
+
 export const pagePaths: Record<string, string> = {
   overview: "/",
   offline: "/offline",
@@ -21,6 +23,7 @@ export function routeForPath(path: string) {
 const enums: Record<string, string[]> = {
   period: ["7", "week", "month", "30", "90", "180", "365", "all", "custom"],
   group: ["day", "week", "month"],
+  glucose_timing: glucoseTimings.map((slot) => slot.id),
   source: ["manual", "device"],
   kind: [
     "height",

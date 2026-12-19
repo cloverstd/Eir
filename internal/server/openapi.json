@@ -5485,6 +5485,18 @@
           "title"
         ]
       },
+      "GlucoseTiming": {
+        "type": "string",
+        "nullable": true,
+        "enum": ["fasting", "after_1h", "after_2h", "after_3h", null],
+        "description": "仅 blood_glucose。空腹、餐后 1、2、3 小时。旧记录可为空。旧客户端编辑血糖时省略或传 null 会保留原时段和餐次。"
+      },
+      "GlucoseMeal": {
+        "type": "string",
+        "nullable": true,
+        "enum": ["breakfast", "lunch", "dinner", null],
+        "description": "仅餐后血糖可选早餐、午餐或晚餐。填写时段时省略餐次或传 null 表示无餐次。"
+      },
       "ObservationInput": {
         "type": "object",
         "properties": {
@@ -5504,6 +5516,12 @@
           },
           "value": {
             "type": "number"
+          },
+          "glucose_timing": {
+            "$ref": "#/components/schemas/GlucoseTiming"
+          },
+          "meal": {
+            "$ref": "#/components/schemas/GlucoseMeal"
           },
           "value_secondary": {
             "type": [
@@ -5590,6 +5608,12 @@
           },
           "value": {
             "type": "number"
+          },
+          "glucose_timing": {
+            "$ref": "#/components/schemas/GlucoseTiming"
+          },
+          "meal": {
+            "$ref": "#/components/schemas/GlucoseMeal"
           },
           "value_secondary": {
             "type": [
@@ -5791,6 +5815,12 @@
           },
           "value": {
             "type": "number"
+          },
+          "glucose_timing": {
+            "$ref": "#/components/schemas/GlucoseTiming"
+          },
+          "meal": {
+            "$ref": "#/components/schemas/GlucoseMeal"
           },
           "value_secondary": {
             "type": [

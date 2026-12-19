@@ -23,4 +23,4 @@ PYTHONPATH=scripts python3 -c 'from lifecycle_support import verify_isolation; v
 if [ "${EIR_TEST_SKIP_BUILD:-0}" = 1 ]; then docker compose up -d --no-build --wait; else docker compose up -d --build --wait; fi
 # Packages share one database and run schema migrations; serialize packages to
 # avoid migration AccessExclusive locks deadlocking another package's snapshots.
-EIR_TEST_DATABASE_URL="postgres://eir:$POSTGRES_PASSWORD@127.0.0.1:$EIR_TEST_DB_PORT/eir_test_frontend?sslmode=disable" go test -p 1 -race ./internal/server ./internal/store -run 'Test(MeasurementViews|ScaleNumberingMigration|WaistObservations|PushEnqueue|PushQueue|OfflineSnapshot)Integration' -count=1 -v
+EIR_TEST_DATABASE_URL="postgres://eir:$POSTGRES_PASSWORD@127.0.0.1:$EIR_TEST_DB_PORT/eir_test_frontend?sslmode=disable" go test -p 1 -race ./internal/server ./internal/store -run 'Test(MeasurementViews|ScaleNumberingMigration|WaistObservations|GlucoseObservations|PushEnqueue|PushQueue|OfflineSnapshot)Integration' -count=1 -v

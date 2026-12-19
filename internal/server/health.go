@@ -275,12 +275,14 @@ func (s *Server) saveObservation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Kind       string   `json:"kind"`
-		Value      *float64 `json:"value"`
-		Secondary  *float64 `json:"value_secondary"`
-		MeasuredAt string   `json:"measured_at"`
-		Notes      string   `json:"notes"`
-		Unit       *string  `json:"unit"`
+		Kind          string   `json:"kind"`
+		Value         *float64 `json:"value"`
+		Secondary     *float64 `json:"value_secondary"`
+		GlucoseTiming *string  `json:"glucose_timing"`
+		Meal          *string  `json:"meal"`
+		MeasuredAt    string   `json:"measured_at"`
+		Notes         string   `json:"notes"`
+		Unit          *string  `json:"unit"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -290,6 +292,10 @@ func (s *Server) saveObservation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := health.ValidateMetric(in.Kind, *in.Value, in.Secondary); e != nil {
+		bad(w, e.Error())
+		return
+	}
+	if e := health.ValidateGlucose(in.Kind, in.GlucoseTiming, in.Meal); e != nil {
 		bad(w, e.Error())
 		return
 	}
@@ -329,9 +335,16 @@ func (s *Server) saveObservation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if creating {
-			_, e = tx.Exec(ctx, "INSERT INTO manual_observations(id,member_id,kind,value,value_secondary,unit,measured_at,notes,height_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", id, member, in.Kind, in.Value, in.Secondary, metric.Unit, at, in.Notes, height)
+			_, e = tx.Exec(ctx, `INSERT INTO manual_observations
+				(id,member_id,kind,value,value_secondary,unit,measured_at,notes,height_snapshot,glucose_timing,meal)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, member, in.Kind, in.Value, in.Secondary, metric.Unit, at, in.Notes, height, in.GlucoseTiming, in.Meal)
 		} else {
-			tag, err := tx.Exec(ctx, "UPDATE manual_observations SET kind=$3,value=$4,value_secondary=$5,unit=$6,measured_at=$7,notes=$8,height_snapshot=$9,updated_at=now() WHERE id=$1 AND member_id=$2", id, member, in.Kind, in.Value, in.Secondary, metric.Unit, at, in.Notes, height)
+			// Older clients omit timing on edits. Keep both labels unless the metric changes.
+			tag, err := tx.Exec(ctx, `UPDATE manual_observations SET
+				kind=$3,value=$4,value_secondary=$5,unit=$6,measured_at=$7,notes=$8,height_snapshot=$9,
+				glucose_timing=CASE WHEN $3='blood_glucose' THEN coalesce($10::text,glucose_timing) END,
+				meal=CASE WHEN $3='blood_glucose' AND $10::text IS NULL THEN meal ELSE $11 END,
+				updated_at=now() WHERE id=$1 AND member_id=$2`, id, member, in.Kind, in.Value, in.Secondary, metric.Unit, at, in.Notes, height, in.GlucoseTiming, in.Meal)
 			e = err
 			if e == nil && tag.RowsAffected() == 0 {
 				respond(w, 404, map[string]string{"error": "未找到记录"})

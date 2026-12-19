@@ -137,3 +137,21 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 `POST /api/v1/ai/image` 通过草稿 ID 使用同一批记录和插画提示调用生图服务。草稿在进程内保留 15 分钟，服务重启或生图地址更改后需重新分析。浏览器合成 PNG 供预览，用户可点击分享或下载。配置及接口字段见 `/api/v1/openapi.json`。
 
 两套服务可独立设置 `extra_prompt`，分析服务还支持 `reasoning_effort`、`temperature` 和 `top_p`。未设置的推理或采样参数由服务商决定。有成员资料时，分析模型先结合最新读数、性别和最近一次所选测量时的周岁选择关注指标。仅有出生月份时标注约数。服务端仅接受本次有读数的指标标识符进入后续分析，出生日期和资料分析的自由文本不进入生图请求或海报。进度条按分析、插画、排版三个已完成阶段更新。
+
+## 手动血糖记录
+
+`POST /api/v1/members/{member}/observations` 和 `PUT /api/v1/members/{member}/observations/{id}` 沿用 `blood_glucose` 和 mmol/L。例如，早餐后 2 小时的记录可以这样提交。
+
+```json
+{
+  "kind": "blood_glucose",
+  "value": 7.8,
+  "measured_at": "2026-01-02T09:30:00+08:00",
+  "glucose_timing": "after_2h",
+  "meal": "breakfast"
+}
+```
+
+- `glucose_timing` 为 `fasting`（空腹）、`after_1h`、`after_2h` 或 `after_3h`。餐后可选 `meal`，取值为 `breakfast`、`lunch`、`dinner`。空腹不得指定餐次。其他指标不能携带非空血糖字段。
+- 新表单要求选择时段。为兼容旧客户端，两个字段均缺失或为空值（`null`）时，新增血糖标为未标注，编辑已有血糖保留原标注。指定时段并省略餐次或传入 `null` 可清空餐次。改为其他指标时清空两个字段。
+- 每次新增独立保存。写入响应、`GET /api/v1/health/observations` 和离线快照的 `observations` 返回两个可空字段。血糖图读取逐次记录，`health/statistics` 保留原汇总语义。设备和 MQTT 协议不变。
