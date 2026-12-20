@@ -97,3 +97,49 @@ export function memberAge(
     age--;
   return `${member.birth_date ? "" : "约 "}${age} 岁`;
 }
+
+export type ManualMetric = "waist" | "blood_glucose";
+
+// Latest readings are independent of the date and timing filters on the chart.
+export function manualMetricReport(
+  kind: ManualMetric,
+  rows: Row[],
+  members: Row[],
+  bounds: { from?: string; to?: string },
+  timing = "",
+) {
+  const glucose = kind === "blood_glucose";
+  const from = bounds.from ? Date.parse(bounds.from) : -Infinity;
+  const to = bounds.to ? Date.parse(bounds.to) : Infinity;
+  const groups = members.map((member) => ({
+    member,
+    latest: undefined as Row | undefined,
+    byTiming: new Map<string, Row>(),
+    points: [] as Row[],
+  }));
+  const byMember = new Map(groups.map((group) => [group.member.id, group]));
+  const history: Row[] = [];
+  // Online and offline observations are both ordered newest first.
+  for (const row of rows) {
+    const group = byMember.get(row.member_id);
+    const stamp = Date.parse(row.measured_at);
+    if (!group || row.kind !== kind || !Number.isFinite(stamp)) continue;
+    group.latest ??= row;
+    if (
+      glucose &&
+      row.glucose_timing &&
+      !group.byTiming.has(row.glucose_timing)
+    ) {
+      group.byTiming.set(row.glucose_timing, row);
+    }
+    if (
+      stamp < from ||
+      stamp >= to ||
+      (glucose && timing && row.glucose_timing !== timing)
+    )
+      continue;
+    group.points.push(row);
+    history.push(row);
+  }
+  return { groups, history };
+}

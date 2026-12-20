@@ -9,6 +9,7 @@ import {
   HeartPulse,
   LayoutGrid,
   Radio,
+  Ruler,
   Scale,
   Settings,
   Smartphone,
@@ -33,6 +34,7 @@ const primaryTabs = [
   { id: "data", label: "血压", icon: HeartPulse, activeColor: "text-rose-500" },
   { id: "body", label: "体重", icon: Scale, activeColor: "text-teal-600" },
   { id: "glucose", label: "血糖", icon: Droplet, activeColor: "text-cyan-600" },
+  { id: "waist", label: "腰围", icon: Ruler, activeColor: "text-violet-600" },
   { id: "members", label: "档案", icon: Users, activeColor: "text-violet-600" },
 ];
 
@@ -79,7 +81,7 @@ export function MobileBottomNav({ page }: { page: string }) {
         aria-label="底部主导航"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
       >
-        <div className="mx-auto grid h-16 max-w-lg grid-cols-6 items-center px-1.5">
+        <div className="mx-auto grid h-16 max-w-lg grid-cols-7 items-center px-1.5">
           {primaryTabs.map((item) => {
             const active = page === item.id;
             const Icon = item.icon;

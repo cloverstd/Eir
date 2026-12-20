@@ -12,6 +12,7 @@ import {
   HeartPulse,
   Scale,
   Radio,
+  Ruler,
   Users,
   Upload,
   Settings,
@@ -28,7 +29,7 @@ import { RealtimeProvider, useAPI, useRealtime } from "./realtime";
 import { usePWAInstall } from "./pwa";
 import { MeasurementsPage } from "./measurements";
 import { Management } from "./management";
-import { GlucosePage } from "./glucosePage";
+import { ManualMetricPage } from "./manualMetricPage";
 import { HealthProfiles } from "./health";
 import { Operations, ResetAction } from "./lifecycle";
 import { MobileBottomNav } from "./components/MobileNav";
@@ -104,6 +105,14 @@ const pages: PageDef[] = [
     icon: Droplet,
     iconAccent: "text-cyan-600",
     description: "查看空腹和餐后 1、2、3 小时的血糖变化",
+  },
+  {
+    id: "waist",
+    label: "腰围数据",
+    group: "health",
+    icon: Ruler,
+    iconAccent: "text-violet-600",
+    description: "查看家人的最新腰围和历史变化",
   },
   {
     id: "members",
@@ -517,8 +526,10 @@ function App() {
                   busy={busy}
                 />
               )}
-              {page === "glucose" && (
-                <GlucosePage
+              {(page === "glucose" || page === "waist") && (
+                <ManualMetricPage
+                  key={page}
+                  kind={page === "waist" ? "waist" : "blood_glucose"}
                   members={members.data}
                   revision={revision}
                   action={action}

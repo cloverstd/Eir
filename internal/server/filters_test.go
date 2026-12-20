@@ -21,7 +21,8 @@ func TestHistoryRouteFallback(t *testing.T) {
 		status int
 	}{
 		{"/data?page=2", 200}, {"/members/example/documents", 200}, {"/body", 200},
-		{"/glucose?glucose_timing=after_2h", 200}, {"/assets/missing.js", 404}, {"/api/v1/missing", 404},
+		{"/glucose?glucose_timing=after_2h", 200}, {"/waist?period=30", 200},
+		{"/assets/missing.js", 404}, {"/api/v1/missing", 404},
 	} {
 		w := httptest.NewRecorder()
 		app.ServeHTTP(w, httptest.NewRequest("GET", tt.path, nil))

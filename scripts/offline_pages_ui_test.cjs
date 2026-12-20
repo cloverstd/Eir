@@ -258,6 +258,20 @@ const http = require("node:http"),
     await page.getByRole("button", { name: "空腹", exact: true }).click();
     await expect(page.getByText("合成血糖0")).toHaveCount(0);
     await expect(page.getByText(/最新血糖/)).toContainText("6.5");
+    await page.getByRole("link", { name: "腰围", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "腰围数据" })).toBeVisible();
+    await expect(page.getByText("最新腰围", { exact: true })).toHaveCount(2);
+    await page.goto(origin + "/waist?member_id=" + ids[1]);
+    await expect(
+      page.getByRole("img", { name: "成员乙的腰围趋势" }),
+    ).toBeVisible();
+    await expect(page.getByText("最新腰围", { exact: true })).toHaveCount(1);
+    await expect(page.locator("article")).toHaveCount(1);
+    await expect(page.locator("article")).toContainText("90 cm");
+    await expect(page.getByRole("button", { name: "记录腰围" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "编辑", exact: true }),
+    ).toHaveCount(0);
     await page.goto(origin + "/members/" + ids[0] + "/history");
     await expect(
       page.getByText("合成病史", { exact: true }).first(),
@@ -335,7 +349,7 @@ const http = require("node:http"),
       fullPage: true,
     });
     console.log(
-      "PASS: overview, blood pressure, body, glucose, profile, documents and devices offline; 5-minute scheduler, unreachable service fallback, reconnect refresh; no writes",
+      "PASS: overview, blood pressure, body, glucose, waist, profile, documents and devices offline; 5-minute scheduler, unreachable service fallback, reconnect refresh; no writes",
     );
   } finally {
     await browser.close();

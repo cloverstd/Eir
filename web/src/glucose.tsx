@@ -3,7 +3,7 @@ import type { Row } from "./api";
 import type { ChartSeries } from "./chartDomain";
 import { TimeSeriesChart } from "./components/TimeSeriesChart";
 import { Button } from "./components/ui/button";
-import { glucoseTiming, glucoseTimings, meals } from "./glucoseDomain";
+import { glucoseTimings, meals } from "./glucoseDomain";
 
 const choiceClass =
   "flex min-h-10 cursor-pointer items-center justify-center rounded-lg border text-sm font-medium has-checked:border-primary has-checked:bg-primary/10 has-checked:text-primary has-focus-visible:ring-2 has-focus-visible:ring-ring";
@@ -129,46 +129,5 @@ export function GlucoseChart({
         />
       )}
     </>
-  );
-}
-
-export function GlucoseReading({
-  row,
-  time,
-  memberName,
-  children,
-}: {
-  row: Row;
-  time: string;
-  memberName?: string;
-  children: React.ReactNode;
-}) {
-  const timing = glucoseTiming(row);
-  return (
-    <article className="space-y-1 py-3 first:pt-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="inline-flex items-center gap-2 text-sm font-medium">
-          <span
-            className="size-2 rounded-full"
-            style={{ background: timing.color }}
-          />
-          {memberName && (
-            <span className="max-w-32 truncate">{memberName}</span>
-          )}
-          {timing.name}
-          {row.meal && ` · ${meals[row.meal]}`}
-        </span>
-        <span className="text-sm tabular-nums">
-          <strong className="text-lg">{row.value}</strong> mmol/L
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center justify-between text-xs text-muted-foreground">
-        <time dateTime={row.measured_at}>{time}</time>
-        {children}
-      </div>
-      {row.notes && (
-        <p className="break-words text-sm text-muted-foreground">{row.notes}</p>
-      )}
-    </article>
   );
 }

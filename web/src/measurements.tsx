@@ -618,7 +618,7 @@ export function MeasurementsPage({
             />
             {member && members.some((m) => m.id === member) && (
               <Button variant="outline" size="sm" className="h-9" asChild>
-                <Link to={`/members/${member}/metrics?kind=waist`}>
+                <Link to={`/waist?member_id=${member}`}>
                   查看腰围历史
                 </Link>
               </Button>

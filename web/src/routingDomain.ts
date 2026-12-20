@@ -6,6 +6,7 @@ export const pagePaths: Record<string, string> = {
   data: "/data",
   body: "/body",
   glucose: "/glucose",
+  waist: "/waist",
   devices: "/devices",
   members: "/members",
   firmware: "/firmware",

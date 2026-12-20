@@ -298,7 +298,13 @@ const server = http.createServer(async (req, res) => {
 
     // History uses the existing edit/delete controls and updates an already-open overview over SSE.
     const historyPage = await browser.newPage();
-    await historyPage.goto(base + await page.getByRole('link', { name: '查看腰围历史' }).getAttribute('href'));
+    const waistLink = await page.getByRole('link', { name: '查看腰围历史' }).getAttribute('href');
+    assert.equal(waistLink, '/waist?member_id=' + members[0].id);
+    await historyPage.goto(base + waistLink);
+    await expect(historyPage.getByRole('heading', { name: '腰围数据' })).toBeVisible();
+    await expect(historyPage.locator('article').first()).toContainText('合成腰围测试');
+    // Original member profile controls still edit the same observations.
+    await historyPage.goto(base + '/members/' + members[0].id + '/metrics?kind=waist');
     await expect(historyPage.getByRole('row').filter({ hasText: '合成腰围测试' })).toContainText('82.50 cm');
     await historyPage.getByRole('row').filter({ hasText: '合成腰围测试' }).getByRole('button', { name: '编辑指标' }).click();
     await historyPage.locator('input[name="value"]').fill('83.5');
@@ -462,6 +468,66 @@ const server = http.createServer(async (req, res) => {
     await expect(page.locator('article')).toHaveCount(4);
     await expect(page.getByText(/最新血糖/)).toContainText('2026/10/13');
     console.log('PASS glucose shortcut, member isolation, latest, history, timing, editing, deletion, dates, desktop and mobile navigation');
+    // Waist and glucose share the page but keep distinct routes, controls and data.
+    await page.getByRole('link', { name: '腰围数据', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '腰围数据' })).toBeVisible();
+    await expect(page.getByRole('img', { name: '成员乙的腰围趋势' })).toBeVisible();
+    await expect(page.getByRole('group', { name: '筛选血糖时段' })).toHaveCount(0);
+    await expect(page.getByText('暂无腰围记录')).toBeVisible();
+    const latestWaist = page.locator('[data-slot="card"]').filter({ hasText: '最新腰围' });
+    await page.getByRole('combobox').click();
+    await page.getByRole('option', { name: '成员甲', exact: true }).click();
+    await page.waitForURL('**/waist?member_id=' + members[0].id);
+    await expect(latestWaist).toHaveCount(1);
+    await expect(latestWaist).toContainText('80.4 cm');
+    await expect(page.getByText('206 个测量点')).toBeVisible();
+    await expect(page.locator('article')).toHaveCount(50);
+    await page.getByRole('button', { name: '下一页' }).click();
+    await expect(page.getByText('第 2 页 · 共 206 条')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('第 2 页 · 共 206 条')).toBeVisible();
+    await expect(page.getByText('206 个测量点')).toBeVisible();
+    await page.goto(base + '/waist?member_id=' + members[0].id + '&period=custom&from=2026-10-01&to=2026-10-01');
+    await expect(page.locator('article')).toHaveCount(16);
+    await expect(latestWaist).toContainText('80.4 cm');
+    await expect(latestWaist).toContainText('2026/10/9');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('link', { name: '腰围', exact: true }).click();
+    await page.waitForURL(base + '/waist');
+    await page.getByRole('combobox').click();
+    await page.getByRole('option', { name: '成员乙', exact: true }).click();
+    await page.waitForURL('**/waist?member_id=' + members[1].id);
+    await expect(page.locator('article')).toHaveCount(12);
+    await page.getByRole('button', { name: '记录腰围', exact: true }).click();
+    await expect(dialog.getByRole('combobox')).toContainText('成员乙');
+    await expect(dialog.getByText('测量时段')).toHaveCount(0);
+    await dialog.getByLabel('腰围（cm）').fill('83.25');
+    await dialog.getByLabel('备注（可选）').fill('腰围页录入测试');
+    await dialog.getByRole('button', { name: '保存腰围' }).click();
+    await expect(latestWaist).toContainText('83.25 cm');
+    assert.equal(writes.at(-1).member, members[1].id);
+    assert.equal(writes.at(-1).input.kind, 'waist');
+    assert(!('glucose_timing' in writes.at(-1).input));
+    const waistEntry = page.locator('article').filter({ hasText: '腰围页录入测试' });
+    await waistEntry.getByText('编辑').click();
+    const editWaist = page.getByRole('dialog', { name: '编辑腰围' });
+    await expect(editWaist.getByRole('combobox')).toBeDisabled();
+    await editWaist.getByLabel('腰围（cm）').fill('83.45');
+    await editWaist.getByRole('button', { name: '保存腰围' }).click();
+    await expect(latestWaist).toContainText('83.45 cm');
+    await waistEntry.getByText('删除').click();
+    await page.getByRole('button', { name: '确认删除' }).click();
+    await expect(latestWaist).toContainText('85.1 cm');
+    await expect(waistEntry).toHaveCount(0);
+    await page.getByRole('button', { name: '关闭提示', exact: true }).click();
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(350);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: path.join(output, `waist-page-${width}.png`) });
+    }
+    console.log('PASS waist shortcut and navigation, member isolation, latest, 206 points, pagination, custom range and CRUD');
     assert.deepEqual(errors, []);
     console.log('PASS synthetic overview: stable SSE/offline refresh DOM/layout/scroll/focus, updated readings/charts, empty states, 6 charts, member cards, waist CRUD/SSE, decimal backfill, >200 points, validation, failure recovery, member isolation, date filters, zoom, Shanghai presets and reloads, visible picker panels, 390/1440px layouts');
   } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

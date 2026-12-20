@@ -1,4 +1,5 @@
-import { GlucoseFields, GlucoseChart, GlucoseReading } from "./glucose";
+import { GlucoseFields, GlucoseChart } from "./glucose";
+import { ManualReading } from "./manualRecord";
 import { glucoseView } from "./glucoseDomain";
 import { isOffline } from "./api";
 import { DateField, DateRangePicker } from "./components/DatePicker";
@@ -1167,13 +1168,13 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                 {glucose.readings
                   .slice((visiblePage - 1) * 50, visiblePage * 50)
                   .map((o) => (
-                    <GlucoseReading
+                    <ManualReading
                       key={o.id}
                       row={o}
                       time={date(o.measured_at)}
                     >
                       {metricActions(o)}
-                    </GlucoseReading>
+                    </ManualReading>
                   ))}
               </div>
             ) : (

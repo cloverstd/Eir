@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { glucoseView, glucoseTiming } from "../src/glucoseDomain.ts";
 import {
-  glucoseView,
-  glucoseTiming,
-  glucoseReport,
-} from "../src/glucoseDomain.ts";
-import { healthQuery, loadObservationSeries } from "../src/healthDomain.ts";
+  healthQuery,
+  loadObservationSeries,
+  manualMetricReport,
+} from "../src/healthDomain.ts";
 import { localRead } from "../src/offlineData.ts";
 import {
   familyMetricSeries,
@@ -92,7 +92,13 @@ test("glucose page keeps each latest value across date and timing filters", () =
   ];
   const selected = [{ id: "a", name: "甲" }];
   const bounds = { from: rows[4].measured_at, to: rows[2].measured_at };
-  const { groups, history } = glucoseReport(rows, selected, bounds, "after_2h");
+  const { groups, history } = manualMetricReport(
+    "blood_glucose",
+    rows,
+    selected,
+    bounds,
+    "after_2h",
+  );
   assert.deepEqual(
     history.map((r) => r.id),
     ["4"],
@@ -103,7 +109,8 @@ test("glucose page keeps each latest value across date and timing filters", () =
   assert.equal(groups[0].byTiming.get("after_2h").meal, "breakfast");
   assert.equal(groups[0].byTiming.get("fasting").value, 5.3);
   assert(!groups[0].byTiming.has("after_1h"));
-  const family = glucoseReport(
+  const family = manualMetricReport(
+    "blood_glucose",
     rows,
     selected.concat({ id: "b" }, { id: "c" }),
     {},

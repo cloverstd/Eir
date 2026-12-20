@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
+import { glucoseTiming, meals } from "./glucoseDomain";
+import type { ManualMetric } from "./healthDomain";
 import { GlucoseFields } from "./glucose";
+import { metricTheme } from "./lib/metricTheme";
 import { api } from "./api";
 import type { Row } from "./api";
 import { DateField } from "./components/DatePicker";
@@ -26,7 +29,7 @@ export function ManualRecordDialog({
   action,
   onClose,
 }: {
-  kind: "waist" | "blood_glucose";
+  kind: ManualMetric;
   record?: Row;
   members: Row[];
   member: string;
@@ -193,5 +196,49 @@ export function ManualRecordDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function ManualReading({
+  row,
+  time,
+  memberName,
+  children,
+}: {
+  row: Row;
+  time: string;
+  memberName?: string;
+  children: React.ReactNode;
+}) {
+  const timing = row.kind === "blood_glucose" ? glucoseTiming(row) : null;
+  return (
+    <article className="space-y-1 py-3 first:pt-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="inline-flex items-center gap-2 text-sm font-medium">
+          <span
+            className="size-2 rounded-full"
+            style={{
+              background: timing?.color ?? metricTheme.waist.chartColor,
+            }}
+          />
+          {memberName && (
+            <span className="max-w-32 truncate">{memberName}</span>
+          )}
+          {timing?.name ?? (memberName ? null : "腰围")}
+          {timing && row.meal && ` · ${meals[row.meal]}`}
+        </span>
+        <span className="text-sm tabular-nums">
+          <strong className="text-lg">{row.value}</strong>{" "}
+          {timing ? "mmol/L" : "cm"}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between text-xs text-muted-foreground">
+        <time dateTime={row.measured_at}>{time}</time>
+        {children}
+      </div>
+      {row.notes && (
+        <p className="break-words text-sm text-muted-foreground">{row.notes}</p>
+      )}
+    </article>
   );
 }
