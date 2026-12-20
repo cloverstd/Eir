@@ -13,7 +13,7 @@ export function GlucoseFields({ record }: { record: Row | null }) {
   const [invalid, setInvalid] = useState(false);
   const [meal, setMeal] = useState(record?.meal ?? "");
   return (
-    <div className="space-y-4 sm:col-span-2">
+    <div className="col-span-full space-y-4">
       <fieldset>
         <legend className="mb-2 text-sm font-medium">测量时段</legend>
         <div className="grid grid-cols-4 gap-1.5">
@@ -74,6 +74,40 @@ export function GlucoseFields({ record }: { record: Row | null }) {
   );
 }
 
+export function GlucoseFilter({
+  timing,
+  onChange,
+}: {
+  timing: string;
+  onChange: (timing: string) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="筛选血糖时段"
+      className="grid grid-cols-5 gap-1"
+    >
+      {[{ id: "", name: "全部", color: "" }, ...glucoseTimings].map((t) => (
+        <Button
+          key={t.id}
+          aria-pressed={timing === t.id}
+          variant="outline"
+          className="gap-1 rounded-lg px-0 text-xs aria-pressed:border-primary aria-pressed:bg-primary/10 sm:text-sm"
+          onClick={() => onChange(t.id)}
+        >
+          {t.color && (
+            <span
+              className="size-2 rounded-full"
+              style={{ background: t.color }}
+            />
+          )}
+          {t.name}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 export function GlucoseChart({
   series,
   timing,
@@ -85,29 +119,7 @@ export function GlucoseChart({
 }) {
   return (
     <>
-      <div
-        role="group"
-        aria-label="筛选血糖时段"
-        className="grid grid-cols-5 gap-1"
-      >
-        {[{ id: "", name: "全部", color: "" }, ...glucoseTimings].map((t) => (
-          <Button
-            key={t.id}
-            aria-pressed={timing === t.id}
-            variant="outline"
-            className="gap-1 rounded-lg px-0 text-xs aria-pressed:border-primary aria-pressed:bg-primary/10 sm:text-sm"
-            onClick={() => onChange(t.id)}
-          >
-            {t.color && (
-              <span
-                className="size-2 rounded-full"
-                style={{ background: t.color }}
-              />
-            )}
-            {t.name}
-          </Button>
-        ))}
-      </div>
+      <GlucoseFilter timing={timing} onChange={onChange} />
       {series.length > 0 && (
         <TimeSeriesChart
           series={series}
@@ -123,10 +135,12 @@ export function GlucoseChart({
 export function GlucoseReading({
   row,
   time,
+  memberName,
   children,
 }: {
   row: Row;
   time: string;
+  memberName?: string;
   children: React.ReactNode;
 }) {
   const timing = glucoseTiming(row);
@@ -138,6 +152,9 @@ export function GlucoseReading({
             className="size-2 rounded-full"
             style={{ background: timing.color }}
           />
+          {memberName && (
+            <span className="max-w-32 truncate">{memberName}</span>
+          )}
           {timing.name}
           {row.meal && ` · ${meals[row.meal]}`}
         </span>

@@ -42,6 +42,14 @@ export const metricTheme: Record<Metric, MetricVisual> = {
     badgeBg: "bg-teal-50 text-teal-700 border-teal-200/70",
     borderAccent: "border-l-teal-500",
   },
+  blood_glucose: {
+    iconBg: "bg-cyan-50",
+    iconText: "text-cyan-600",
+    accentText: "text-cyan-700",
+    chartColor: "#0891b2",
+    badgeBg: "bg-cyan-50 text-cyan-700 border-cyan-200/70",
+    borderAccent: "border-l-cyan-500",
+  },
   waist: {
     iconBg: "bg-violet-50",
     iconText: "text-violet-600",

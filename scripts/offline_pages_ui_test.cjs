@@ -55,16 +55,30 @@ const http = require("node:http"),
         notes: "",
       },
     ]),
-    observations: members.map((m, i) => ({
-      id: "waist-" + i,
-      member_id: m.id,
-      kind: "waist",
-      value: 82 + i * 8,
-      unit: "cm",
-      measured_at: now,
-      source: "manual",
-      notes: "",
-    })),
+    observations: members.flatMap((m, i) => [
+      {
+        id: "waist-" + i,
+        member_id: m.id,
+        kind: "waist",
+        value: 82 + i * 8,
+        unit: "cm",
+        measured_at: now,
+        source: "manual",
+        notes: "",
+      },
+      {
+        id: "glucose-" + i,
+        member_id: m.id,
+        kind: "blood_glucose",
+        value: 6.5 + i,
+        glucose_timing: "after_2h",
+        meal: "lunch",
+        unit: "mmol/L",
+        measured_at: now,
+        source: "manual",
+        notes: "合成血糖" + i,
+      },
+    ]),
     history: [
       {
         id: "history",
@@ -199,8 +213,10 @@ const http = require("node:http"),
     await expect.poll(() => syncs).toBeGreaterThanOrEqual(2);
     const initialSyncs = syncs;
     await expect.poll(() => syncs).toBeGreaterThan(initialSyncs);
-    const before = apiRequests;
+
     await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    const before = apiRequests;
     await page.reload();
     await expect(
       page.getByRole("heading", { name: "家庭概览", exact: true }),
@@ -228,6 +244,20 @@ const http = require("node:http"),
     );
     await page.goto(origin + "/body?member_id=" + ids[1]);
     await expect(page.getByText("称重记录", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "血糖", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "血糖数据" })).toBeVisible();
+    await page.getByRole("combobox").click();
+    await page.getByRole("option", { name: "成员甲", exact: true }).click();
+    await page.waitForURL("**/glucose?member_id=" + ids[0]);
+    await expect(page.getByText("合成血糖0")).toBeVisible();
+    await expect(page.getByText("合成血糖1")).toHaveCount(0);
+    await expect(
+      page.getByRole("img", { name: "成员甲的血糖趋势" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "记录血糖" })).toBeDisabled();
+    await page.getByRole("button", { name: "空腹", exact: true }).click();
+    await expect(page.getByText("合成血糖0")).toHaveCount(0);
+    await expect(page.getByText(/最新血糖/)).toContainText("6.5");
     await page.goto(origin + "/members/" + ids[0] + "/history");
     await expect(
       page.getByText("合成病史", { exact: true }).first(),
@@ -305,7 +335,7 @@ const http = require("node:http"),
       fullPage: true,
     });
     console.log(
-      "PASS: overview, blood pressure, body, profile, documents and devices offline; 5-minute scheduler, unreachable service fallback, reconnect refresh; no writes",
+      "PASS: overview, blood pressure, body, glucose, profile, documents and devices offline; 5-minute scheduler, unreachable service fallback, reconnect refresh; no writes",
     );
   } finally {
     await browser.close();

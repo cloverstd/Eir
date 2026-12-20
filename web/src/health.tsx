@@ -17,7 +17,7 @@ import {
   TableHead,
   TableCell,
 } from "./components/ui/table";
-import { SelectField } from "./components/forms";
+import { Pages, SelectField } from "./components/forms";
 import { Link, useLocation } from "react-router";
 import { useQueryState, useRouteNavigation } from "./routing";
 import { routeForPath } from "./routingDomain";
@@ -72,40 +72,6 @@ const fields = (e: React.FormEvent<HTMLFormElement>) => {
     string
   >;
 };
-
-function Pages({
-  page,
-  total,
-  setPage,
-}: {
-  page: number;
-  total: number;
-  setPage: (n: number) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-3 pt-2 text-xs text-muted-foreground">
-      <Button
-        size="sm"
-        disabled={page === 1}
-        onClick={() => setPage(page - 1)}
-        variant="outline"
-      >
-        上一页
-      </Button>
-      <span>
-        第 {page} 页 · 共 {total} 条
-      </span>
-      <Button
-        size="sm"
-        disabled={page * 50 >= total}
-        onClick={() => setPage(page + 1)}
-        variant="outline"
-      >
-        下一页
-      </Button>
-    </div>
-  );
-}
 
 function BasicForm({
   member,

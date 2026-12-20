@@ -24,15 +24,24 @@ const points = members.slice(0, 3).flatMap((m, member) => Array.from({ length: 1
       body_fat_pct: member === 2 || n === 5 ? 0 : 18 + member * 6 + Math.cos(n / 3), body_fat_status: member === 2 || n === 5 ? 'missing_adc' : 'estimated' },
   ];
 }).flat());
-let waistRows = members.slice(0, 3).flatMap((member, index) => Array.from({ length: index === 0 ? 205 : 12 }, (_, n) => {
+let observations = members.slice(0, 3).flatMap((member, index) => Array.from({ length: index === 0 ? 205 : 12 }, (_, n) => {
   const id = randomUUID();
   return { id, source_record_id: id, member_id: member.id, kind: 'waist', unit: 'cm', value: 80 + index * 5 + (n % 10) / 10,
     measured_at: new Date(Date.UTC(2026, 9, 1, n)).toISOString(), source: 'manual', estimated: false, notes: '' };
 }));
+for (const [index, member] of members.slice(0, 2).entries()) {
+  for (let i = 0; i < 52; i++) {
+    const id = randomUUID(), slot = i % 4;
+    observations.push({ id, source_record_id: id, member_id: member.id, kind: 'blood_glucose', unit: 'mmol/L',
+      value: Number(([5.1,8.1,6.8,5.7][slot] + index + (i % 5) / 10).toFixed(1)), source: 'manual', estimated: false,
+      glucose_timing: ['fasting','after_1h','after_2h','after_3h'][slot], meal: slot ? 'breakfast' : null,
+      measured_at: new Date(Date.UTC(2026, 9, 1 + Math.floor(i / 4), slot, index * 10)).toISOString() });
+  }
+}
 const streams = new Set();
 const observationQueries = [];
 const writes = [];
-let latestRequests = 0, waistLatestRequests = 0, failSave = false, failWaist = false, delayMember = '';
+let latestRequests = 0, manualLatestRequests = 0, failSave = false, failWaist = false, delayMember = '';
 let refreshGate = null, latestWeight = 64.2;
 const refreshReads = [];
 const changed = () => { for (const stream of streams) stream.write('event: change\ndata: {}\n\n'); };
@@ -63,12 +72,12 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(422, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '模拟保存失败，请重试' })); return;
       }
       if (req.method === 'DELETE') {
-        waistRows = waistRows.filter(row => row.id !== observationPath[2]);
+        observations = observations.filter(row => row.id !== observationPath[2]);
         res.writeHead(204); res.end(); changed(); return;
       }
       const id = observationPath[2] || randomUUID();
-      body = { ...input, id, source_record_id: id, member_id: observationPath[1], source: 'manual', estimated: false, unit: 'cm' };
-      waistRows = waistRows.filter(row => row.id !== id).concat(body);
+      body = { ...input, id, source_record_id: id, member_id: observationPath[1], source: 'manual', estimated: false, unit: input.unit || 'cm' };
+      observations = observations.filter(row => row.id !== id).concat(body);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); changed(); return;
     }
     if (url.pathname.endsWith('/members')) body = members;
@@ -78,14 +87,14 @@ const server = http.createServer(async (req, res) => {
       const q = url.searchParams;
       observationQueries.push(new URLSearchParams(q));
       if (q.get('page_size') === '1') {
-        waistLatestRequests++;
-        assert(q.get('member_id'), 'overview fetched household latest waist');
-        assert(!q.has('from') && !q.has('to'), 'latest waist is date-filtered');
+        manualLatestRequests++;
+        assert(q.get('member_id'), 'overview fetched household latest manual readings');
+        assert(!q.has('from') && !q.has('to'), 'latest manual reading is date-filtered');
       }
-      if (failWaist) {
+      if (failWaist && q.get('kind') === 'waist') {
         res.writeHead(422, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '模拟腰围查询失败' })); return;
       }
-      const items = waistRows.filter(row => (!q.get('member_id') || row.member_id === q.get('member_id')) &&
+      const items = observations.filter(row => (!q.get('member_id') || row.member_id === q.get('member_id')) &&
         (!q.get('kind') || row.kind === q.get('kind')) && (!q.get('from') || Date.parse(row.measured_at) >= Date.parse(q.get('from'))) &&
         (!q.get('to') || Date.parse(row.measured_at) < Date.parse(q.get('to'))))
         .sort((a, b) => Date.parse(b.measured_at) - Date.parse(a.measured_at) || a.id.localeCompare(b.id));
@@ -106,6 +115,10 @@ const server = http.createServer(async (req, res) => {
     } else { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); return;
   }
+  if (url.pathname === '/icon-anime-v1-192.png') {
+    res.writeHead(200, { 'Content-Type': 'image/png' });
+    res.end(fs.readFileSync(path.join(root, 'icon-anime-v1-192.png'))); return;
+  }
   const file = url.pathname.startsWith('/assets/') ? path.join(root, url.pathname) : path.join(root, 'index.html');
   res.writeHead(200, { 'Content-Type': file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' });
   res.end(fs.readFileSync(file));
@@ -118,12 +131,12 @@ const server = http.createServer(async (req, res) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/Los_Angeles' });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     const chartCount = async n => page.waitForFunction(n => document.querySelectorAll('[role="img"] canvas').length === n, n);
-    const latestCards = () => page.locator('[data-slot="card-description"]').filter({ hasText: /^(体重|估算体脂率|血压|脉搏|腰围)$/ });
+    const latestCards = () => page.locator('[data-slot="card-description"]').filter({ hasText: /^(体重|估算体脂率|血压|脉搏|腰围|血糖)$/ });
     const waistCard = () => page.locator('[data-slot="card"]').filter({ has: page.locator('[data-slot="card-description"]').filter({ hasText: /^腰围$/ }) });
     await page.goto(base + '/?period=all');
-    await chartCount(5);
-    assert.equal(await page.getByRole('img', { name: /^全员/ }).count(), 5);
-    assert.equal(await latestCards().count(), 0); assert.equal(latestRequests + waistLatestRequests, 0);
+    await chartCount(6);
+    assert.equal(await page.getByRole('img', { name: /^全员/ }).count(), 6);
+    assert.equal(await latestCards().count(), 0); assert.equal(latestRequests + manualLatestRequests, 0);
     assert(observationQueries.some(q => q.get('page') === '2'), 'waist history truncated at 200');
     assert.equal(await page.getByRole('heading', { name: /^成员[甲乙丙]$/ }).count(), 0);
     for (const width of [1440, 390]) {
@@ -135,15 +148,15 @@ const server = http.createServer(async (req, res) => {
 
     // Slow SSE and offline-sync refreshes retain the page, charts, focus and scroll.
     // Use a rolling window so sync advances the request boundary without changing filters.
-    const refreshTimes = [...points, ...waistRows].map(row => [row, row.measured_at]);
+    const refreshTimes = [...points, ...observations].map(row => [row, row.measured_at]);
     const refreshOffset = Date.now() - Date.parse('2026-10-15T00:00:00Z');
     for (const [row, measuredAt] of refreshTimes) row.measured_at = new Date(Date.parse(measuredAt) + refreshOffset).toISOString();
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       for (const selected of ['', members[0].id, members[3].id]) {
         await page.goto(base + '/?period=30' + (selected ? `&member_id=${selected}` : ''));
-        await chartCount(selected === members[3].id ? 0 : 5);
-        if (selected === members[3].id) await expect(page.getByText(/当前时间范围暂无有效/)).toHaveCount(5);
+        await chartCount(selected === members[3].id ? 0 : 6);
+        if (selected === members[3].id) await expect(page.getByText(/当前时间范围暂无有效/)).toHaveCount(6);
         if (selected) await expect(waistCard()).toContainText(selected === members[3].id ? '暂无有效测量' : '80.4');
         await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0);
         await page.waitForTimeout(700); // Allow the initial SSE connection refresh to finish.
@@ -211,28 +224,28 @@ const server = http.createServer(async (req, res) => {
     latestWeight = 64.2;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + '/?period=all');
-    await chartCount(5);
+    await chartCount(6);
     await page.getByRole('tab', { name: '成员甲', exact: true }).click();
-    await chartCount(5);
+    await chartCount(6);
     await page.waitForFunction(() => document.body.textContent.includes('64.2'));
-    assert.equal(await latestCards().count(), 5);
+    assert.equal(await latestCards().count(), 6);
     await expect(waistCard()).toContainText('80.4');
     assert(new URL(page.url()).searchParams.get('member_id') === members[0].id);
     assert.equal(await page.getByRole('img', { name: /成员甲/ }).count(), 0);
     await page.screenshot({ path: path.join(output, 'member-overview-390.png'), fullPage: true });
-    await page.goBack(); await chartCount(5);
+    await page.goBack(); await chartCount(6);
     assert.equal(await latestCards().count(), 0);
-    await page.goForward(); await chartCount(5);
-    assert.equal(await latestCards().count(), 5);
+    await page.goForward(); await chartCount(6);
+    assert.equal(await latestCards().count(), 6);
     await page.getByRole('tab', { name: '全员', exact: true }).click();
-    await chartCount(5);
-    const requests = latestRequests + waistLatestRequests;
+    await chartCount(6);
+    const requests = latestRequests + manualLatestRequests;
     await page.waitForTimeout(700);
-    assert.equal(latestRequests + waistLatestRequests, requests);
+    assert.equal(latestRequests + manualLatestRequests, requests);
     assert.equal(await latestCards().count(), 0);
     await page.getByRole('tab', { name: '无记录成员', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('[role="img"] canvas').length === 0);
-    assert.equal(await page.getByText(/当前时间范围暂无有效/).count(), 5);
+    assert.equal(await page.getByText(/当前时间范围暂无有效/).count(), 6);
     await expect(waistCard()).toContainText('暂无有效测量');
 
     // Family recording requires an explicit person; validation and errors retain the draft.
@@ -316,10 +329,10 @@ const server = http.createServer(async (req, res) => {
 
     await page.goto(base + `/?member_id=${members[0].id}&period=custom&from=2026-10-01&to=2026-10-01`);
     await expect(waistCard()).toContainText('80.4');
-    await chartCount(5);
+    await chartCount(6);
     assert(observationQueries.some(q => q.get('from') === '2026-09-30T16:00:00.000Z' && q.get('to') === '2026-10-01T16:00:00.000Z'));
     await page.goto(base + `/?member_id=${members[0].id}&period=all&zoom_from=2026-10-01T00%3A00%3A00Z&zoom_to=2026-10-02T00%3A00%3A00Z`);
-    await chartCount(5);
+    await chartCount(6);
     await expect(page.getByRole('button', { name: '恢复完整范围' })).toBeVisible();
 
     // Delayed old-member responses may never reappear after a selection changes.
@@ -335,16 +348,16 @@ const server = http.createServer(async (req, res) => {
     // Waist failures preserve other metrics and previously loaded waist values.
     failWaist = true;
     await page.getByRole('tab', { name: '成员甲', exact: true }).click();
-    await chartCount(4);
+    await chartCount(5);
     await expect(waistCard()).toContainText('暂时无法读取');
     await expect(page.getByRole('alert')).toContainText('模拟腰围查询失败');
     failWaist = false; changed();
     await expect(waistCard()).toContainText('80.4');
-    await chartCount(5);
+    await chartCount(6);
     failWaist = true; changed();
     await expect(page.getByRole('alert')).toContainText('模拟腰围查询失败');
     await expect(waistCard()).toContainText('80.4');
-    await chartCount(5);
+    await chartCount(6);
     failWaist = false;
 
     // Presets use Shanghai boundaries even in a browser in another timezone.
@@ -378,7 +391,78 @@ const server = http.createServer(async (req, res) => {
         }
       }
     }
+    // Use the same observation store for the shortcut, the dedicated page and profile data.
+    await page.goto(base + '/?period=all');
+    const openGlucose = page.getByRole('button', { name: '记录血糖', exact: true });
+    await openGlucose.click();
+    const glucose = page.getByRole('dialog', { name: '记录血糖', exact: true });
+    await expect(glucose.getByRole('combobox')).toContainText('请选择成员');
+    await glucose.getByRole('button', { name: '取消' }).click();
+    await page.getByRole('tab', { name: '成员甲', exact: true }).click();
+    await openGlucose.click();
+    await expect(glucose.getByRole('combobox')).toContainText('成员甲');
+    const save = glucose.getByRole('button', { name: '保存血糖' });
+    const beforeGlucose = writes.length;
+    await glucose.getByLabel('血糖（mmol/L）').fill('7.35');
+    await save.click();
+    await expect(glucose.getByText('请选择测量时段。')).toBeVisible();
+    assert.equal(writes.length, beforeGlucose);
+    await glucose.getByText('餐二', {exact:true}).click();
+    await glucose.getByText('午餐', {exact:true}).click();
+    await glucose.getByLabel('备注（可选）').fill('合成血糖测试');
+    await page.screenshot({path:path.join(output,'glucose-entry-390.png')});
+    await save.click();
+    await expect(glucose).toHaveCount(0);
+    assert.equal(writes.length, beforeGlucose+1);
+    assert.equal(writes.at(-1).member, members[0].id);
+    const {kind, unit, value, glucose_timing, meal} = writes.at(-1).input;
+    assert.deepEqual([kind, unit, value, glucose_timing, meal],['blood_glucose','mmol/L',7.35,'after_2h','lunch']);
+    const glucoseCard = page.locator('[data-slot="card"]').filter({has:page.locator('[data-slot="card-description"]').filter({hasText:/^血糖$/})});
+    await expect(glucoseCard).toContainText('7.35');
+    await expect(glucoseCard).toContainText('餐二 · 午餐');
+    await page.getByRole('link',{name:'血糖',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'血糖数据'})).toBeVisible();
+    await expect(page.getByRole('img',{name:'成员乙的血糖趋势'})).toBeVisible();
+    await page.getByRole('combobox').click();
+    await page.getByRole('option',{name:'成员甲',exact:true}).click();
+    await page.waitForURL('**/glucose?member_id=' + members[0].id);
+    await expect(page.getByText(/最新血糖/)).toHaveCount(1);
+    await expect(page.getByRole('img',{name:'成员乙的血糖趋势'})).toHaveCount(0);
+    await expect(page.getByText(/最新血糖/)).toContainText('7.35');
+    await expect(page.getByText('合成血糖测试')).toBeVisible();
+    await page.getByRole('button',{name:'下一页'}).click();
+    await expect(page.locator('article')).toHaveCount(3);
+    await page.getByRole('button',{name:'餐二',exact:true}).click();
+    await expect(page.locator('article')).toHaveCount(14);
+    await page.reload();
+    await expect(page.locator('article')).toHaveCount(14);
+    await page.locator('article').filter({hasText:'合成血糖测试'}).getByText('编辑').click();
+    const edit = page.getByRole('dialog',{name:'编辑血糖'});
+    await expect(edit.getByRole('combobox')).toBeDisabled();
+    await edit.getByText('空腹',{exact:true}).click();
+    await expect(edit.getByText('午餐',{exact:true})).toHaveCount(0);
+    await edit.getByRole('button',{name:'保存血糖'}).click();
+    await expect(page.locator('article')).toHaveCount(13);
+    assert.equal(writes.at(-1).input.meal,null);
+    await page.getByRole('button',{name:'全部',exact:true}).click();
+    await page.locator('article').filter({hasText:'合成血糖测试'}).getByText('删除').click();
+    await page.getByRole('button',{name:'确认删除'}).click();
+    await expect(page.getByText('合成血糖测试')).toHaveCount(0);
+    await expect(page.getByText(/最新血糖/)).not.toContainText('7.35');
+    for (const width of [390,1440]) {
+      await page.setViewportSize({width,height:width===390 ? 844 : 1000});
+      await page.goto(base + '/glucose?member_id=' + members[0].id);
+      await page.getByRole('img',{name:'成员甲的血糖趋势'}).locator('canvas').first().waitFor();
+      await page.waitForTimeout(350);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:path.join(output,`glucose-page-${width}.png`)});
+    }
+    await expect(page.getByRole('link',{name:'血糖数据',exact:true})).toBeVisible();
+    await page.goto(base + '/glucose?member_id=' + members[0].id + '&period=custom&from=2026-10-01&to=2026-10-01');
+    await expect(page.locator('article')).toHaveCount(4);
+    await expect(page.getByText(/最新血糖/)).toContainText('2026/10/13');
+    console.log('PASS glucose shortcut, member isolation, latest, history, timing, editing, deletion, dates, desktop and mobile navigation');
     assert.deepEqual(errors, []);
-    console.log('PASS synthetic overview: stable SSE/offline refresh DOM/layout/scroll/focus, updated readings/charts, empty states, 5 charts, member cards, waist CRUD/SSE, decimal backfill, >200 points, validation, failure recovery, member isolation, date filters, zoom, Shanghai presets and reloads, visible picker panels, 390/1440px layouts');
+    console.log('PASS synthetic overview: stable SSE/offline refresh DOM/layout/scroll/focus, updated readings/charts, empty states, 6 charts, member cards, waist CRUD/SSE, decimal backfill, >200 points, validation, failure recovery, member isolation, date filters, zoom, Shanghai presets and reloads, visible picker panels, 390/1440px layouts');
   } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); server.closeAllConnections(); server.close(); process.exitCode = 1; });

@@ -7,6 +7,7 @@ import {
   HeartPulse,
   Scale,
   Droplets,
+  Droplet,
   LoaderCircle,
   RotateCcw,
   Ruler,
@@ -20,7 +21,8 @@ import { useQueryState } from "./routing";
 import { measurementCorrection, measurementQuery } from "./domain";
 import { shanghaiDay } from "./dateDomain";
 import { healthQuery, loadObservationSeries } from "./healthDomain";
-import { WaistRecordDialog } from "./waist";
+import { ManualRecordDialog } from "./manualRecord";
+import { glucoseTiming, meals } from "./glucoseDomain";
 import {
   bodyFatStatus,
   bodyFatValue,
@@ -90,6 +92,7 @@ const titles: Record<Metric, string> = {
   blood_pressure: "血压",
   pulse: "脉搏",
   waist: "腰围",
+  blood_glucose: "血糖",
 };
 const units: Record<Metric, string> = {
   weight: "kg",
@@ -97,6 +100,7 @@ const units: Record<Metric, string> = {
   blood_pressure: "mmHg",
   pulse: "次/分",
   waist: "cm",
+  blood_glucose: "mmol/L",
 };
 const bmiAxis = { name: "BMI", unit: "kg/m²" };
 const icons = {
@@ -105,6 +109,7 @@ const icons = {
   blood_pressure: HeartPulse,
   pulse: Activity,
   waist: Ruler,
+  blood_glucose: Droplet,
 };
 const deviceMetrics: Metric[] = [
   "weight",
@@ -112,7 +117,45 @@ const deviceMetrics: Metric[] = [
   "blood_pressure",
   "pulse",
 ];
-const allMetrics: Metric[] = [...deviceMetrics, "waist"];
+const allMetrics: Metric[] = [...deviceMetrics, "waist", "blood_glucose"];
+
+function useManualOverview(
+  kind: "waist" | "blood_glucose",
+  scopeKey: string | null,
+  member: string,
+  query: string,
+  revision: number,
+) {
+  const curves = useResource<Row[]>(
+    scopeKey ? kind + "-series:" + scopeKey : null,
+    (signal) =>
+      loadObservationSeries(query, (path) =>
+        api(path, "GET", undefined, signal),
+      ),
+    [],
+    revision,
+  );
+  const latestQuery = new URLSearchParams({
+    member_id: member,
+    kind,
+    page_size: "1",
+  });
+  const latest = useResource<Row[]>(
+    scopeKey && member ? "manual-latest:" + latestQuery : null,
+    async (signal) => {
+      const result = await api(
+        "health/observations?" + latestQuery,
+        "GET",
+        undefined,
+        signal,
+      );
+      return result.items.map((row: Row) => ({ ...row, metric: kind }));
+    },
+    [],
+    revision,
+  );
+  return { curves, latest };
+}
 
 function LatestCards({
   items,
@@ -127,7 +170,7 @@ function LatestCards({
 }) {
   return (
     <div
-      className={`grid grid-cols-2 gap-3 sm:gap-3.5 ${metrics.length === 5 ? "xl:grid-cols-5" : "sm:grid-cols-2"}`}
+      className={`grid grid-cols-2 gap-3 sm:gap-3.5 ${metrics.length === 6 ? "sm:grid-cols-3 xl:grid-cols-6" : ""}`}
     >
       {metrics.map((metric) => {
         const row = items.find((item) => item.metric === metric),
@@ -136,7 +179,7 @@ function LatestCards({
         return (
           <Card
             key={metric}
-            className={`health-card gap-3 py-4 transition-shadow hover:shadow-md ${metric === "waist" ? "col-span-2 xl:col-span-1" : ""}`}
+            className="health-card gap-3 py-4 transition-shadow hover:shadow-md"
           >
             <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
               <CardDescription className="text-xs font-medium text-muted-foreground">
@@ -157,13 +200,21 @@ function LatestCards({
                     {row
                       ? metric === "blood_pressure"
                         ? `${number(row.value, 0)}/${number(row.value_secondary, 0)}`
-                        : number(row.value, metric === "weight" ? 2 : 1)
+                        : metric === "blood_glucose"
+                          ? row.value
+                          : number(row.value, metric === "weight" ? 2 : 1)
                       : "—"}
                   </span>
                   <span className="text-xs font-medium text-muted-foreground">
                     {units[metric]}
                   </span>
                 </div>
+              )}
+              {metric === "blood_glucose" && row && (
+                <p className="text-xs text-muted-foreground">
+                  {glucoseTiming(row).name}
+                  {row.meal && ` · ${meals[row.meal]}`}
+                </p>
               )}
               <p className="truncate text-[11px] leading-5 text-muted-foreground">
                 {row
@@ -218,7 +269,14 @@ function MetricPlot({
   );
   const referenceHint = (
     <>
-      {metric === "waist" ? (
+      {metric === "blood_glucose" ? (
+        <p>
+          {familyMembers
+            ? "颜色区分成员，各测量时段单独连线。"
+            : "颜色区分空腹和餐后 1、2、3 小时。"}
+          在血糖数据页可按时段筛选。
+        </p>
+      ) : metric === "waist" ? (
         <p>
           手动记录的腰围，单位 cm。
           {familyMembers
@@ -256,9 +314,7 @@ function MetricPlot({
     </>
   );
   return (
-    <Card
-      className={`health-card min-w-0 gap-2 py-4 sm:py-5 ${metric === "waist" ? "xl:col-span-2" : ""}`}
-    >
+    <Card className="health-card min-w-0 gap-2 py-4 sm:py-5">
       <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
@@ -291,6 +347,7 @@ function MetricPlot({
             reference={reference}
             range={range}
             domain={domain}
+            individualReadings={metric === "blood_glucose"}
             showExtrema={metric === "weight"}
             highlightWeekendsAndHolidays={metric === "weight"}
             rightAxis={metric === "body_fat" ? bmiAxis : undefined}
@@ -347,7 +404,9 @@ export function MeasurementsPage({
   const range = zoomRange(zoomFrom, zoomTo);
   const familyOverview = overview && !member;
   const [editing, setEditing] = useState<Row | null>(null);
-  const [recordingWaist, setRecordingWaist] = useState(false);
+  const [recording, setRecording] = useState<"waist" | "blood_glucose" | null>(
+    null,
+  );
   // The rolling boundary is stable while paging, and advances on data refresh.
   const now = useMemo(() => Date.now(), [period, revision]);
   const scope = {
@@ -399,43 +458,20 @@ export function MeasurementsPage({
     [],
     revision,
   );
-  const waistQuery = healthQuery(
-    member,
+  const manualQuery = (metric: string) =>
+    healthQuery(member, metric, 1, from, to, "day", "", period, now);
+  const { curves: waistCurves, latest: waistLatest } = useManualOverview(
     "waist",
-    1,
-    from,
-    to,
-    "day",
-    "",
-    period,
-    now,
-  );
-  const waistCurves = useResource<Row[]>(
-    overview ? "waist-series:" + scopeKey : null,
-    (signal) =>
-      loadObservationSeries(waistQuery, (path) =>
-        api(path, "GET", undefined, signal),
-      ),
-    [],
+    overview ? scopeKey : null,
+    member,
+    manualQuery("waist"),
     revision,
   );
-  const waistLatestQuery = new URLSearchParams({
-    member_id: member,
-    kind: "waist",
-    page_size: "1",
-  });
-  const waistLatest = useResource<Row[]>(
-    overview && member ? "waist-latest:" + waistLatestQuery : null,
-    async (signal) => {
-      const result = await api(
-        "health/observations?" + waistLatestQuery,
-        "GET",
-        undefined,
-        signal,
-      );
-      return result.items.map((row: Row) => ({ ...row, metric: "waist" }));
-    },
-    [],
+  const { curves: glucoseCurves, latest: glucoseLatest } = useManualOverview(
+    "blood_glucose",
+    overview ? scopeKey : null,
+    member,
+    manualQuery("blood_glucose"),
     revision,
   );
   const tableQuery = new URLSearchParams(applyZoom(query, range));
@@ -469,22 +505,33 @@ export function MeasurementsPage({
       : ["blood_pressure", "pulse"];
   const memberIDs = new Set(members.map((m) => m.id));
   const plotRows = useMemo(
-    () => (overview ? curves.data.concat(waistCurves.data) : curves.data),
-    [overview, curves.data, waistCurves.data],
+    () =>
+      overview
+        ? curves.data.concat(waistCurves.data, glucoseCurves.data)
+        : curves.data,
+    [overview, curves.data, waistCurves.data, glucoseCurves.data],
   );
   const latestRows = overview
-    ? latest.data.concat(waistLatest.data)
+    ? latest.data.concat(waistLatest.data, glucoseLatest.data)
     : latest.data;
   const loadingMetrics: Metric[] = [
     ...(!latest.loaded && latest.loading ? deviceMetrics : []),
+    ...(!glucoseLatest.loaded && glucoseLatest.loading
+      ? ["blood_glucose" as const]
+      : []),
     ...(!waistLatest.loaded && waistLatest.loading ? ["waist" as const] : []),
   ];
   const unavailableMetrics: Metric[] = [
     ...(latest.error ? deviceMetrics : []),
+    ...(glucoseLatest.error ? ["blood_glucose" as const] : []),
     ...(waistLatest.error ? ["waist" as const] : []),
   ];
   const curveResource = (metric: Metric) =>
-    metric === "waist" ? waistCurves : curves;
+    metric === "waist"
+      ? waistCurves
+      : metric === "blood_glucose"
+        ? glucoseCurves
+        : curves;
   const times = plotRows
     .filter((row) => !familyOverview || memberIDs.has(row.member_id))
     .map((row) => Date.parse(row.measured_at));
@@ -497,6 +544,8 @@ export function MeasurementsPage({
     latest.error ||
     curves.error ||
     table.error ||
+    glucoseCurves.error ||
+    glucoseLatest.error ||
     waistCurves.error ||
     waistLatest.error;
   const datePicker = (
@@ -520,17 +569,18 @@ export function MeasurementsPage({
 
   return (
     <div className="space-y-5">
-      {overview && recordingWaist && (
-        <WaistRecordDialog
+      {overview && recording && (
+        <ManualRecordDialog
+          kind={recording}
           members={members}
           member={member}
           busy={busy}
           action={action}
-          onClose={() => setRecordingWaist(false)}
+          onClose={() => setRecording(null)}
         />
       )}
       {overview && (
-        <div className="health-card flex flex-col gap-3 border bg-card p-3 sm:p-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="health-card flex flex-col gap-3 border bg-card p-3 sm:p-3.5 xl:flex-row xl:items-center xl:justify-between">
           <Tabs
             className="min-w-0 flex-1"
             value={member || "all"}
@@ -559,9 +609,13 @@ export function MeasurementsPage({
               </TabsList>
             </div>
           </Tabs>
-          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+          <div className="flex flex-wrap items-center gap-2 xl:shrink-0">
             <div className="min-w-36 flex-1 sm:flex-none">{datePicker}</div>
-            <AIShareButton members={members} member={member} query={tableQuery} />
+            <AIShareButton
+              members={members}
+              member={member}
+              query={tableQuery}
+            />
             {member && members.some((m) => m.id === member) && (
               <Button variant="outline" size="sm" className="h-9" asChild>
                 <Link to={`/members/${member}/metrics?kind=waist`}>
@@ -573,14 +627,23 @@ export function MeasurementsPage({
               size="sm"
               className="h-9 shrink-0 rounded-xl shadow-xs"
               disabled={busy || !members.length}
-              onClick={() => setRecordingWaist(true)}
+              onClick={() => setRecording("waist")}
             >
               <Ruler className="size-4" />
               记录腰围
             </Button>
+            <Button
+              size="sm"
+              className="h-9 shrink-0 rounded-xl shadow-xs"
+              disabled={busy || !members.length}
+              onClick={() => setRecording("blood_glucose")}
+            >
+              <Droplet className="size-4" />
+              记录血糖
+            </Button>
             <InfoTip label="概览说明">
               <p>
-                全员按指标对比各成员曲线；选择成员后，读数卡显示最新设备测量与手动腰围记录及实际测量时间，不受图表时间范围影响。
+                全员按指标对比各成员曲线；选择成员后，读数卡显示最新设备测量、腰围和血糖及实际测量时间，不受图表时间范围影响。
               </p>
               <p>
                 新测量自动同步。趋势保留原始测量点，通过时间选择器切换查看范围。
@@ -593,6 +656,7 @@ export function MeasurementsPage({
               )}
             </InfoTip>
             {((curves.loading && !curves.loaded) ||
+              (glucoseCurves.loading && !glucoseCurves.loaded) ||
               (waistCurves.loading && !waistCurves.loaded)) && (
               <span className="flex size-5 shrink-0 items-center justify-center">
                 <LoaderCircle
@@ -655,7 +719,9 @@ export function MeasurementsPage({
                     value={device}
                     onChange={(e) => setDevice(e.target.value)}
                   >
-                    <option value="">{body ? "全部体脂秤" : "全部血压计"}</option>
+                    <option value="">
+                      {body ? "全部体脂秤" : "全部血压计"}
+                    </option>
                     {devices
                       .filter((d) =>
                         body
@@ -710,7 +776,8 @@ export function MeasurementsPage({
           </div>
           {range && !overview && (
             <p className="mt-3 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
-              当前视野：{date(range.from)} — {date(range.to)} · 测量记录及导出已联动
+              当前视野：{date(range.from)} — {date(range.to)} ·
+              测量记录及导出已联动
             </p>
           )}
         </div>
@@ -740,10 +807,7 @@ export function MeasurementsPage({
         <div className="grid min-w-0 gap-4 xl:grid-cols-2">
           {metrics.map((metric) =>
             curveResource(metric).loading && !curveResource(metric).loaded ? (
-              <Skeleton
-                key={metric}
-                className={`h-96 rounded-2xl ${metric === "waist" ? "xl:col-span-2" : ""}`}
-              />
+              <Skeleton key={metric} className="h-96 rounded-2xl" />
             ) : (
               <MetricPlot
                 key={metric}
@@ -788,10 +852,7 @@ export function MeasurementsPage({
               {metrics.map((metric) =>
                 curveResource(metric).loading &&
                 !curveResource(metric).loaded ? (
-                  <Skeleton
-                    key={metric}
-                    className={`h-96 rounded-2xl ${metric === "waist" ? "xl:col-span-2" : ""}`}
-                  />
+                  <Skeleton key={metric} className="h-96 rounded-2xl" />
                 ) : (
                   <MetricPlot
                     key={metric}

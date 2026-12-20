@@ -1,3 +1,4 @@
+import { glucoseView } from "./glucoseDomain.ts";
 import type { Row } from "./api";
 export type TimeRange = { from: number; to: number };
 export type ChartSeries = {
@@ -15,7 +16,7 @@ export type Reference = {
   band?: [number, number];
   lines?: { value: number; label: string }[];
 };
-export type Metric = "blood_pressure" | "pulse" | "weight" | "body_fat" | "waist";
+export type Metric = "blood_pressure" | "pulse" | "weight" | "body_fat" | "waist" | "blood_glucose";
 export function ageInShanghai(member: Row, now = new Date()) {
   const birth = (member.birth_date || member.birth_month || "").slice(0, 10);
   if (!birth) return null;
@@ -41,7 +42,7 @@ export function referenceFor(
   member: Row,
   now = new Date(),
 ): Reference | undefined {
-  if (metric === "waist") return;
+  if (metric === "waist" || metric === "blood_glucose") return;
   const age = ageInShanghai(member, now);
   if (age === null || age < 18) return;
   if (metric === "blood_pressure")
@@ -93,6 +94,7 @@ export function referenceFor(
   };
 }
 export function metricSeries(rows: Row[], metric: Metric): ChartSeries[] {
+  if (metric === "blood_glucose") return glucoseView(rows, "").series;
   const keys =
     metric === "blood_pressure"
       ? [
@@ -171,7 +173,7 @@ export function familyMetricSeries(rows: Row[], metric: Metric, members: Row[]):
     return metricSeries(grouped.get(member.id) || [], metric).map((series, part) => ({
       ...series,
       id: `${member.id}:${series.id}`,
-      name: metric === "blood_pressure" || series.axis === "right" ? `${label} · ${series.name}` : label,
+      name: metric === "blood_pressure" || metric === "blood_glucose" || series.axis === "right" ? `${label} · ${series.name}` : label,
       color: memberColors[index] || `hsl(${Math.round(index * 137.508) % 360}, 65%, 42%)`,
       lineType: part === 1 ? "dashed" as const : "solid" as const,
     }));

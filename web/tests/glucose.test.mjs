@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { glucoseView, glucoseTiming } from "../src/glucoseDomain.ts";
+import {
+  glucoseView,
+  glucoseTiming,
+  glucoseReport,
+} from "../src/glucoseDomain.ts";
 import { healthQuery, loadObservationSeries } from "../src/healthDomain.ts";
 import { localRead } from "../src/offlineData.ts";
-import { normalizeSearch } from "../src/routingDomain.ts";
+import {
+  familyMetricSeries,
+  metricSeries,
+  referenceFor,
+} from "../src/chartDomain.ts";
+import { normalizeSearch, routeForPath } from "../src/routingDomain.ts";
 
 const now = Date.now() - 3600000;
 const reading = (id, glucose_timing, value, minute = id) => ({
@@ -67,4 +76,71 @@ test("offline glucose trend includes every page, with meal labels and member iso
   assert.equal(series[0].data.length, 205);
   assert.equal(readings.at(-1).meal, "lunch");
   assert.equal(readings.at(-1).id, "204");
+});
+
+test("glucose page keeps each latest value across date and timing filters", () => {
+  assert.equal(routeForPath("/glucose").page, "glucose");
+  const rows = [
+    reading(1, "after_3h", 6),
+    { ...reading(2, "after_2h", 8.8), member_id: "b" },
+    { ...reading(3, "after_2h", 7.1), meal: "breakfast" },
+    reading(4, "after_2h", 7.3),
+    reading(5, "fasting", 5.3),
+    reading(6, "after_2h", 6.9),
+    reading(7, null, 6.3),
+    { ...reading(8, "after_2h", 7), member_id: "deleted" },
+  ];
+  const selected = [{ id: "a", name: "甲" }];
+  const bounds = { from: rows[4].measured_at, to: rows[2].measured_at };
+  const { groups, history } = glucoseReport(rows, selected, bounds, "after_2h");
+  assert.deepEqual(
+    history.map((r) => r.id),
+    ["4"],
+  );
+  assert.deepEqual(groups[0].points, history);
+  assert.equal(groups[0].latest.value, 6);
+  assert.equal(groups[0].byTiming.get("after_2h").value, 7.1);
+  assert.equal(groups[0].byTiming.get("after_2h").meal, "breakfast");
+  assert.equal(groups[0].byTiming.get("fasting").value, 5.3);
+  assert(!groups[0].byTiming.has("after_1h"));
+  const family = glucoseReport(
+    rows,
+    selected.concat({ id: "b" }, { id: "c" }),
+    {},
+    "",
+  );
+  assert.equal(family.history.length, 7);
+  assert.equal(family.groups[1].latest.value, 8.8);
+  assert.equal(family.groups[2].latest, undefined);
+  assert.equal(family.groups[0].points.at(-1).glucose_timing, null);
+});
+
+test("overview glucose series never connect different members or timings", () => {
+  const rows = [
+    reading(1, "after_1h", 7.2),
+    reading(2, "fasting", 5.1),
+    { ...reading(3, "fasting", 5.8), member_id: "b" },
+    { ...reading(4, "fasting", 6.1), member_id: null },
+    { ...reading(5, null, 82), kind: "waist" },
+  ];
+  const members = [
+    { id: "a", name: "甲" },
+    { id: "b", name: "乙" },
+  ];
+  const series = familyMetricSeries(rows, "blood_glucose", members);
+  assert.deepEqual(
+    series.map((s) => s.name),
+    ["甲 · 空腹", "甲 · 餐一", "乙 · 空腹"],
+  );
+  assert.deepEqual(
+    series.map((s) => s.data[0][1]),
+    [5.1, 7.2, 5.8],
+  );
+  assert.equal(series[0].color, series[1].color);
+  assert.notEqual(series[0].color, series[2].color);
+  assert.equal(metricSeries(rows.slice(0, 2), "blood_glucose").length, 2);
+  assert.equal(
+    referenceFor("blood_glucose", { birth_date: "1998-01-01", sex: "male" }),
+    undefined,
+  );
 });

@@ -7,6 +7,7 @@ import { BrowserRouter, Link, useLocation } from "react-router";
 import {
   Activity,
   Download,
+  Droplet,
   HardDrive,
   HeartPulse,
   Scale,
@@ -27,6 +28,7 @@ import { RealtimeProvider, useAPI, useRealtime } from "./realtime";
 import { usePWAInstall } from "./pwa";
 import { MeasurementsPage } from "./measurements";
 import { Management } from "./management";
+import { GlucosePage } from "./glucosePage";
 import { HealthProfiles } from "./health";
 import { Operations, ResetAction } from "./lifecycle";
 import { MobileBottomNav } from "./components/MobileNav";
@@ -94,6 +96,14 @@ const pages: PageDef[] = [
     icon: Scale,
     iconAccent: "text-teal-600",
     description: "记录体重与估算体脂的变化",
+  },
+  {
+    id: "glucose",
+    label: "血糖数据",
+    group: "health",
+    icon: Droplet,
+    iconAccent: "text-cyan-600",
+    description: "查看空腹和餐后 1、2、3 小时的血糖变化",
   },
   {
     id: "members",
@@ -487,8 +497,8 @@ function App() {
           {members.loading && !members.loaded ? (
             <div className="space-y-4">
               <Skeleton className="h-11 w-64 rounded-2xl" />
-              <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-5">
-                {[0, 1, 2, 3, 4].map((i) => (
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
                   <Skeleton className="h-32 rounded-2xl" key={i} />
                 ))}
               </div>
@@ -502,6 +512,14 @@ function App() {
                   mode={page as "overview" | "data" | "body"}
                   members={members.data}
                   devices={devices.data}
+                  revision={revision}
+                  action={action}
+                  busy={busy}
+                />
+              )}
+              {page === "glucose" && (
+                <GlucosePage
+                  members={members.data}
                   revision={revision}
                   action={action}
                   busy={busy}
