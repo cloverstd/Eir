@@ -21,11 +21,15 @@ services:
       WEB_DIR: /app/web/dist
       FIRMWARE_DIR: /data/firmwares
       DOCUMENT_DIR: /data/documents
+      EIR_BACKUP_ADMIN_PASSWORD: ${EIR_BACKUP_ADMIN_PASSWORD:-}
+      EIR_BACKUP_SPOOL_BYTES: ${EIR_BACKUP_SPOOL_BYTES:-2147483648}
+      EIR_BACKUP_CA_FILE: ${EIR_BACKUP_CA_FILE:-}
       EIR_DOCUMENT_MAX_BYTES: ${EIR_DOCUMENT_MAX_BYTES:-26214400}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - firmware_data:/data/firmwares
       - documents_data:/data/documents
+      - backup_data:/data/backups
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,3 +65,4 @@ volumes:
   postgres_data:
   firmware_data:
   documents_data:
+  backup_data:

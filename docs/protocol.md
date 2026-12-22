@@ -155,3 +155,9 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 - `glucose_timing` 为 `fasting`（空腹）、`after_1h`、`after_2h` 或 `after_3h`。餐后可选 `meal`，取值为 `breakfast`、`lunch`、`dinner`。空腹不得指定餐次。其他指标不能携带非空血糖字段。
 - 新表单要求选择时段。为兼容旧客户端，两个字段均缺失或为空值（`null`）时，新增血糖标为未标注，编辑已有血糖保留原标注。指定时段并省略餐次或传入 `null` 可清空餐次。改为其他指标时清空两个字段。
 - 每次新增独立保存。写入响应、`GET /api/v1/health/observations` 和离线快照的 `observations` 返回两个可空字段。血糖图读取逐次记录，`health/statistics` 保留原汇总语义。设备和 MQTT 协议不变。
+
+## 自动备份 API
+
+备份只由服务端执行，无新增 MQTT 主题、采集端指令或固件依赖。使用 `POST /api/v1/backups/unlock` 解锁后，将短时令牌放入 `Authorization: Bearer <token>`。除解锁外，所有备份请求均需令牌，使用 `POST /api/v1/backups/lock` 注销。该接口组不进入离线快照、IndexedDB 或 MCP。
+
+`key` 返回一次性恢复文件，客户端通过 `activate` 仅回传文件摘要。`targets` 接受 WebDAV 或 S3 配置，`run` 只负责排队，完成状态从 `status` 和 `targets/{id}/history` 查询。`targets/{id}/verify` 可回读密文，或验证 CLI 回执。具体字段见 OpenAPI，存储布局见[自动加密备份与恢复](backup.md)。

@@ -348,7 +348,16 @@ func (s *Server) CleanupDocuments(ctx context.Context) {
 	if s.Store == nil {
 		return
 	}
-	rows, e := s.Store.DB.Query(ctx, "SELECT id::text FROM document_garbage ORDER BY created_at LIMIT 100")
+	tx, e := s.Store.DB.Begin(ctx)
+	if e != nil {
+		return
+	}
+	defer tx.Rollback(ctx)
+	var allowed bool
+	if tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(73473744)").Scan(&allowed) != nil || !allowed {
+		return
+	}
+	rows, e := tx.Query(ctx, "SELECT id::text FROM document_garbage ORDER BY created_at LIMIT 100")
 	if e != nil {
 		return
 	}
@@ -362,9 +371,10 @@ func (s *Server) CleanupDocuments(ctx context.Context) {
 	rows.Close()
 	for _, id := range ids {
 		if os.RemoveAll(filepath.Join(s.DocumentDir, id)) == nil {
-			s.Store.DB.Exec(ctx, "DELETE FROM document_garbage WHERE id=$1", id)
+			tx.Exec(ctx, "DELETE FROM document_garbage WHERE id=$1", id)
 		}
 	}
+	_ = tx.Commit(ctx)
 }
 
 // Reconcile abandoned uploads and uncertain commits after a full day; fresh uploads are never collected.

@@ -1,3 +1,4 @@
+import { BackupSettings } from "./backupSettings";
 import { AISettings } from "./aiSettings";
 import { PushSettings, FocusMeasurement } from "./push";
 import { OfflineControls, OfflinePage } from "./offline";
@@ -152,7 +153,7 @@ const pages: PageDef[] = [
     group: "system",
     icon: Settings,
     iconAccent: "text-slate-600",
-    description: "管理 PWA 安装、离线同步、通知与数据重置",
+    description: "管理数据备份、离线同步、通知与数据重置",
   },
 ];
 
@@ -487,6 +488,7 @@ function App() {
           <FocusMeasurement />
           {page === "offline" && <OfflinePage />}
           <OfflineControls settings={page === "settings"} />
+          {page === "settings" && <BackupSettings />}
           {page === "settings" && <AISettings />}
           {page === "settings" && <PushSettings members={members.data} />}
           {page !== "offline" && members.error && (

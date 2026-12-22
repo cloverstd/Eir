@@ -46,6 +46,10 @@ docker compose -f compose.external.yaml up -d --build --wait
 
 ## 备份与恢复
 
+**自动加密备份**支持内置和外部 PostgreSQL 17/18。配置独立的 `EIR_BACKUP_ADMIN_PASSWORD`、保留 `backup_data` 卷，使用 HTTPS 进入「系统管理 → 数据备份」。支持同时向多个 WebDAV 和 S3 目标实时或定时备份。详见[初始化、存储协议和灾难恢复](backup.md)。
+
+### 手动维护脚本
+
 默认 Compose：
 
 ```sh

@@ -8,7 +8,7 @@ web:
 	cd web && npm ci && npm run build
 
 build: web
-	go build -o bin/eir ./cmd/eir
+	go build -o bin/ ./cmd/eir ./cmd/eir-backup
 
 up:
 	docker compose up -d --build

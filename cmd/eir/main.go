@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"eir/internal/backup"
 	"eir/internal/messaging"
 	"eir/internal/server"
 	"eir/internal/store"
@@ -47,7 +48,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, e := store.Open(ctx, env("DATABASE_URL", "postgres://eir:eir@localhost:5432/eir?sslmode=disable"))
+	dsn := env("DATABASE_URL", "postgres://eir:eir@localhost:5432/eir?sslmode=disable")
+	db, e := store.Open(ctx, dsn)
 	if e != nil {
 		slog.Error("database config", "error", e)
 		os.Exit(1)
@@ -68,6 +70,17 @@ func main() {
 	db.PushEnabled = os.Getenv("EIR_PUSH_ENABLED") == "true" && os.Getenv("EIR_PUSH_VAPID_PUBLIC_KEY") != "" && os.Getenv("EIR_PUSH_VAPID_PRIVATE_KEY") != "" && os.Getenv("EIR_PUSH_VAPID_SUBJECT") != ""
 	go app.RunPush(ctx)
 	app.DocumentDir = env("DOCUMENT_DIR", "data/documents")
+	if password := os.Getenv("EIR_BACKUP_ADMIN_PASSWORD"); password != "" {
+		limit, _ := strconv.ParseInt(os.Getenv("EIR_BACKUP_SPOOL_BYTES"), 10, 64)
+		b := &backup.Service{DB: db.DB, DSN: dsn, FirmwareDir: app.FirmwareDir, DocumentDir: app.DocumentDir, Dir: env("EIR_BACKUP_DIR", "data/backups"), Limit: limit}
+		if err := b.Init(); err != nil {
+			slog.Error("backup volume unavailable")
+		} else {
+			app.Backup = b
+			app.BackupPassword = password
+			go b.Run(ctx)
+		}
+	}
 	if value, err := strconv.ParseInt(env("EIR_DOCUMENT_MAX_BYTES", "26214400"), 10, 64); err == nil && value > 0 && value <= 100<<20 {
 		app.DocumentMaxBytes = value
 	}

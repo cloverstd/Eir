@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"eir/internal/backup"
 	"eir/internal/messaging"
 	"eir/internal/store"
 	"encoding/json"
@@ -22,6 +23,8 @@ import (
 )
 
 type Server struct {
+	Backup                         *backup.Service
+	BackupPassword                 string
 	aiDrafts                       sync.Map // Short-lived poster drafts, keyed by a random identifier.
 	pushSender                     func(context.Context, json.RawMessage, any) (int, error)
 	Store                          *store.Store
@@ -119,6 +122,7 @@ func (s *Server) one(w http.ResponseWriter, r *http.Request, q string, args ...a
 }
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	s.backupRoutes(m)
 	s.lifecycleRoutes(m)
 	s.healthRoutes(m)
 	s.pushRoutes(m)

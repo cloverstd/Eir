@@ -4331,6 +4331,479 @@
           }
         }
       }
+    },
+    "/backups/unlock": {
+      "post": {
+        "summary": "解锁备份管理",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "429": {
+            "description": "限速"
+          },
+          "503": {
+            "description": "服务未配置"
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backups/lock": {
+      "post": {
+        "summary": "锁定并注销会话",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ]
+      }
+    },
+    "/backups/key": {
+      "post": {
+        "summary": "生成并一次性下载恢复文件",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ]
+      }
+    },
+    "/backups/activate": {
+      "post": {
+        "summary": "核对恢复文件并启用加密",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "digest": {
+                    "type": "string",
+                    "description": "原始下载文件 SHA-256，小写十六进制"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backups/status": {
+      "get": {
+        "summary": "备份状态和目标配置",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ]
+      }
+    },
+    "/backups/preview": {
+      "post": {
+        "summary": "预览后续三次执行时间",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupSchedule"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backups/test": {
+      "post": {
+        "summary": "测试写入、读取和列目录",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backups/targets": {
+      "post": {
+        "summary": "新增或更新目标",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backups/targets/{id}": {
+      "delete": {
+        "summary": "删除本地目标，保留远端数据",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/backups/targets/{id}/history": {
+      "get": {
+        "summary": "已完成版本，每页 30 条",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupVersion"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
+    "/backups/targets/{id}/verify": {
+      "post": {
+        "summary": "校验远端密文或提交离线解密回执",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "proof": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/backups/run": {
+      "post": {
+        "summary": "立即排队，无 id 时备份所有启用目标",
+        "tags": [
+          "自动备份"
+        ],
+        "responses": {
+          "400": {
+            "description": "请求无效或操作失败"
+          },
+          "401": {
+            "description": "管理口令错误或会话失效"
+          },
+          "204": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BackupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6365,6 +6838,215 @@
           "size",
           "style"
         ]
+      },
+      "BackupSchedule": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "interval",
+              "daily",
+              "weekly",
+              "cron"
+            ]
+          },
+          "cron": {
+            "type": "string",
+            "description": "五段，分 时 日 月 周"
+          },
+          "hours": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "zone": {
+            "type": "string"
+          }
+        }
+      },
+      "BackupConfig": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "webdav",
+              "s3"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "path_style": {
+            "type": "boolean"
+          },
+          "allow_http": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "realtime": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/BackupSchedule"
+          }
+        }
+      },
+      "BackupInput": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BackupConfig"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "编辑时提供 UUID"
+              },
+              "secret": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "WebDAV 密码或 S3 Secret Access Key，编辑时留空保留"
+              }
+            }
+          }
+        ]
+      },
+      "BackupStatus": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "config": {
+                  "$ref": "#/components/schemas/BackupConfig"
+                },
+                "busy": {
+                  "type": "boolean"
+                },
+                "pending": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "retry_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
+                "next_run": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
+                "count": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "last": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "uploaded": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "BackupVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "logical": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploaded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "verified": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "verify_error": {
+            "type": "boolean"
+          },
+          "decrypted": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "BackupSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "备份管理会话，有效期 15 分钟"
       }
     }
   }

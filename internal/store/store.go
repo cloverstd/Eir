@@ -29,6 +29,9 @@ var deviceNumbersSchema string
 //go:embed push.sql
 var pushSchema string
 
+//go:embed backup.sql
+var backupSchema string
+
 //go:embed ai.sql
 var aiSchema string
 
@@ -88,6 +91,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return e
 	}
 	if _, e = tx.Exec(ctx, aiSchema); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, backupSchema); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
