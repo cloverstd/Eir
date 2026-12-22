@@ -2970,6 +2970,64 @@
         ]
       }
     },
+    "/members/{member}/device-glucose/{id}": {
+      "parameters": [
+        {
+          "name": "member", "in": "path", "required": true,
+          "schema": { "type": "string", "format": "uuid" }
+        },
+        {
+          "name": "id", "in": "path", "required": true,
+          "description": "血糖仪记录的 source_record_id",
+          "schema": { "type": "string", "format": "uuid" }
+        }
+      ],
+      "put": {
+        "summary": "编辑已归属成员的血糖仪记录",
+        "description": "完整替换显示值、测量时间、时段、餐次和备注。时段及餐次均为空或省略时恢复未标注。保留仪器原始数据和归属。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/ObservationInput" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "enum": ["blood_glucose"] },
+                      "value": { "type": "number", "minimum": 0.1, "maximum": 100 },
+                      "unit": { "type": "string", "enum": ["mmol/L"] }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的设备血糖记录",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Observation" }
+              }
+            }
+          },
+          "400": { "description": "无效输入" },
+          "404": { "description": "该成员没有这条有效的设备血糖记录" }
+        }
+      },
+      "delete": {
+        "summary": "删除成员的设备血糖记录",
+        "description": "从查询、统计和后续离线快照中移除。保留原始记录、去重指纹和审计记录，同一设备重传不会恢复。",
+        "responses": {
+          "204": { "description": "已删除" },
+          "400": { "description": "无效 ID" },
+          "404": { "description": "该成员没有这条有效的设备血糖记录" }
+        }
+      }
+    },
     "/members/{member}/documents": {
       "post": {
         "summary": "Create documents",
@@ -5018,19 +5076,26 @@
             "type": "string",
             "enum": [
               "HEM-7374T1",
-              "AFU-WL-TZ-A1"
+              "AFU-WL-TZ-A1",
+              "Accu-Chek Guide"
             ]
           },
           "profile": {
             "type": "string",
             "enum": [
               "omron-hem-7374t1",
-              "afu-wl-tz-a1"
+              "afu-wl-tz-a1",
+              "roche-accu-chek-guide"
             ]
           },
           "timezone": {
             "type": "string",
             "default": "Asia/Shanghai"
+          },
+          "import_history": {
+            "type": "boolean",
+            "default": false,
+            "description": "仅智航首次绑定允许导入历史。成员绑定使用 user_slot=1。"
           },
           "hardware_id": {
             "type": "string",
@@ -5962,7 +6027,7 @@
         "type": "string",
         "nullable": true,
         "enum": ["fasting", "after_1h", "after_2h", "after_3h", null],
-        "description": "仅 blood_glucose。空腹、餐后 1、2、3 小时。旧记录可为空。旧客户端编辑血糖时省略或传 null 会保留原时段和餐次。"
+        "description": "仅 blood_glucose。空腹、餐后 1、2、3 小时。旧记录可为空。旧客户端编辑手动血糖时省略或传 null 会保留原时段和餐次。"
       },
       "GlucoseMeal": {
         "type": "string",

@@ -36,6 +36,8 @@ import { ProfileFields } from "./body";
 import { memberProfile } from "./bodyDomain";
 import { memberAvatarStyle, memberInitial } from "./lib/metricTheme";
 import {
+  canEditObservation,
+  observationPath,
   loadObservationSeries,
   metricNames,
   historyNames,
@@ -513,9 +515,10 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
   const originalMinute = originalTime
     ? new Date(Date.parse(originalTime) + 28800000).toISOString().slice(0, 16)
     : undefined;
+  const editingDevice = editMetric?.source === "device";
   const metricActions = (o: Row) =>
-    o.source === "manual" &&
-    !o.estimated && (
+    !isOffline() &&
+    canEditObservation(o) && (
       <div className="flex flex-wrap items-start gap-2">
         <Button
           size="sm"
@@ -532,15 +535,18 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
         </Button>
         <ConfirmAction
           label="删除指标"
-          description="删除这条手动记录？"
+          description={
+            o.source === "device"
+              ? `确认删除 ${date(o.measured_at)} 的血糖记录？再次同步不会恢复这条记录。`
+              : "删除这条手动记录？"
+          }
+          message="指标记录已删除"
           busy={busy}
           action={action}
-          run={() =>
-            api(
-              `members/${selected}/observations/${o.source_record_id}`,
-              "DELETE",
-            )
-          }
+          run={async () => {
+            await api(observationPath(selected, o), "DELETE");
+            if (editMetric?.id === o.id) setEditMetric(null);
+          }}
         />
       </div>
     );
@@ -945,7 +951,11 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
         <>
           <Card className="health-card gap-4 p-5">
             <h2 className="min-w-0 break-words text-base font-semibold tracking-tight">
-              {editMetric ? "编辑手动指标" : "记录身体指标"}
+              {editingDevice
+                ? "编辑血糖仪记录"
+                : editMetric
+                  ? "编辑手动指标"
+                  : "记录身体指标"}
             </h2>
             <form
               className="grid min-w-0 items-end gap-4 sm:grid-cols-2 [&>button]:justify-self-start"
@@ -953,15 +963,16 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
               key={editMetric?.id || `new-${metricFormKey}`}
               onSubmit={(e) => {
                 const v = fields(e);
+                if (editingDevice) v.kind = "blood_glucose";
                 action(async () => {
                   await api(
-                    `members/${selected}/observations${editMetric ? `/${editMetric.source_record_id}` : ""}`,
+                    observationPath(selected, editMetric),
                     editMetric ? "PUT" : "POST",
                     {
                       kind: v.kind,
                       value: Number(v.value),
                       ...(v.kind === "blood_glucose" && {
-                        glucose_timing: v.glucose_timing,
+                        glucose_timing: v.glucose_timing || null,
                         meal: v.meal || null,
                       }),
                       value_secondary: v.value_secondary
@@ -980,7 +991,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                     if (!isGlucose || (timing && timing !== v.glucose_timing))
                       setKind(v.kind);
                     else if (!editMetric) setPage(1);
-                    if (source === "device") setSource("");
+                    if (!editingDevice && source === "device") setSource("");
                   }
                   setEditMetric(null);
                   setMetricFormKey((v) => v + 1);
@@ -992,6 +1003,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                 <SelectField
                   name="kind"
                   value={editMetric?.kind || newMetric}
+                  disabled={editingDevice}
                   onChange={(e) => {
                     if (editMetric)
                       setEditMetric({ ...editMetric, kind: e.target.value });

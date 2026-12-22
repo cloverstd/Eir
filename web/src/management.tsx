@@ -18,12 +18,13 @@ import {
   Radio,
   Scale,
   HeartPulse,
+  Droplet,
   ChevronDown,
 } from "lucide-react";
 import { api, date } from "./api";
 import type { Row } from "./api";
 import { useResource } from "./realtime";
-import { scaleProfile, scaleNumber, deviceLabel } from "./bodyDomain";
+import { guideProfile, scaleProfile, scaleNumber, deviceLabel } from "./bodyDomain";
 import { isHistoryStart } from "./domain";
 import { SignalProvider, SignalValue, SignalHistory } from "./signals";
 import {
@@ -94,6 +95,7 @@ function MeasurementDeviceCard({
   children: React.ReactNode;
 }) {
   const code = scaleNumber(device);
+  const isGuide = device.profile === guideProfile;
   const isScale = device.profile === scaleProfile;
   return (
     <Collapsible asChild>
@@ -108,7 +110,7 @@ function MeasurementDeviceCard({
                     : "bg-rose-50 text-rose-500"
                 }`}
               >
-                {isScale ? (
+                {isGuide ? <Droplet className="size-5" /> : isScale ? (
                   <Scale className="size-5" />
                 ) : (
                   <HeartPulse className="size-5" />
@@ -119,7 +121,7 @@ function MeasurementDeviceCard({
                   {device.name}
                 </CardTitle>
                 <CardDescription className="mt-0.5 text-xs">
-                  {isScale ? "体脂秤" : "血压计"} · {device.model}
+                  {isGuide ? "血糖仪" : isScale ? "体脂秤" : "血压计"} · {device.model}
                 </CardDescription>
               </div>
             </div>
@@ -246,12 +248,14 @@ export function Management({
   const [adding, setAdding] = useState(false),
     [bindingOpen, setBindingOpen] = useState(false);
 
+  const bindingProfile = devices.find((d) => d.id === bindingDevice)?.profile;
+  const guideIP = collectors.find((c) => c.id === scanCollector)?.status?.ip;
   useEffect(() => {
     setPreview(null);
     if (!bindingDevice) return;
     const controller = new AbortController();
     api(
-      `bindings/preview?device_id=${encodeURIComponent(bindingDevice)}&user_slot=${devices.find((d) => d.id === bindingDevice)?.profile === scaleProfile ? 0 : slot}`,
+      `bindings/preview?device_id=${encodeURIComponent(bindingDevice)}&user_slot=${bindingProfile === scaleProfile ? 0 : bindingProfile === guideProfile ? 1 : slot}`,
       "GET",
       undefined,
       controller.signal,
@@ -286,7 +290,9 @@ export function Management({
     >
       <div className="space-y-4 pt-1">
         <p className="text-xs leading-5 text-muted-foreground">
-          {d.profile === scaleProfile
+          {d.profile === guideProfile
+            ? "在采集端本地页面输入仪器显示的配对码。将采集端设为默认仪器并打开自动发送。补采时请在血糖仪上启动无线传输。"
+            : d.profile === scaleProfile
             ? "唤醒体脂秤即可连接；每台秤在下方绑定一位家庭成员。"
             : "配对前请在血压计上长按蓝牙按键进入配对模式。配对会注册此采集端；正常读取不修改设置。"}
         </p>
@@ -749,8 +755,11 @@ export function Management({
                     await api("devices", "POST", {
                       ...d,
                       address_type: Number(d.address_type),
+                      import_history: scanProfile === guideProfile && d.import_history === "on",
                       model:
-                        scanProfile === scaleProfile
+                        scanProfile === guideProfile
+                          ? "Accu-Chek Guide"
+                          : scanProfile === scaleProfile
                           ? "AFU-WL-TZ-A1"
                           : "HEM-7374T1",
                       profile: scanProfile,
@@ -796,6 +805,7 @@ export function Management({
                     <option value="omron-hem-7374t1">
                       欧姆龙 HEM-7374T1
                     </option>
+                    <option value={guideProfile}>罗氏智航 Accu-Chek Guide</option>
                     <option value={scaleProfile}>阿福 AFU-WL-TZ-A1</option>
                   </SelectField>
                 </Label>
@@ -821,6 +831,20 @@ export function Management({
                     <option value="1">Random (1)</option>
                   </SelectField>
                 </Label>
+                {scanProfile === guideProfile && (
+                  <div className="space-y-2 text-sm leading-6 sm:col-span-2">
+                    <p>请先打开
+                      {typeof guideIP === "string" && /^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(guideIP)
+                        ? <a className="underline" target="_blank" rel="noreferrer" href={`http://${guideIP}/`}>采集端配对页</a>
+                        : "采集端本地页面"}
+                      。智航进入配对模式后添加设备，在采集端输入六位配对码。配对成功后打开自动发送并绑定一位成员。
+                    </p>
+                    <Label className="flex items-center gap-2">
+                      <CheckboxField type="checkbox" name="import_history" defaultChecked />
+                      首次同步导入仪器上已有的血糖记录
+                    </Label>
+                  </div>
+                )}
                 {scanProfile === scaleProfile && (
                   <Label className="grid min-w-0 gap-2 text-sm">
                     秤的设备身份
@@ -862,7 +886,7 @@ export function Management({
                         devices.find((v) => v.id === d.device_id)?.profile ===
                         scaleProfile
                           ? 0
-                          : Number(d.user_slot),
+                          : bindingProfile === guideProfile ? 1 : Number(d.user_slot),
                       member_id: d.member_id,
                       claim_history: d.claim_history === "on",
                       ...(d.effective_from
@@ -892,8 +916,9 @@ export function Management({
                     ))}
                   </SelectField>
                 </Label>
-                {devices.find((d) => d.id === bindingDevice)?.profile !==
-                  scaleProfile && (
+                {bindingProfile === guideProfile ? (
+                  <p className="text-sm">整台血糖仪绑定一位成员</p>
+                ) : bindingProfile !== scaleProfile && (
                   <Label className="grid min-w-0 gap-2 text-sm">
                     用户档位
                     <SelectField
@@ -960,7 +985,7 @@ export function Management({
                             : b.device_id}
                         </TableCell>
                         <TableCell className="align-top">
-                          {b.user_slot === 0 ? "整台体脂秤" : b.user_slot}
+                          {devices.find((d) => d.id === b.device_id)?.profile === guideProfile ? "整台血糖仪" : b.user_slot === 0 ? "整台体脂秤" : b.user_slot}
                         </TableCell>
                         <TableCell className="align-top font-medium">
                           {members.find((m) => m.id === b.member_id)?.name ||

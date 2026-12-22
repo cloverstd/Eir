@@ -1,3 +1,4 @@
+import { guideProfile } from "./bodyDomain";
 import {
   Dialog,
   DialogContent,
@@ -362,10 +363,10 @@ export function ResetAction({
                     ? "清除采集绑定、缓存和进度，保留网络与固件，设备回到待添加状态。"
                     : scope === "all"
                       ? "清空成员、健康数据、健康经历、医疗文件和设备关联。保留服务设置及固件库；离线 ESP32 的本地数据不会被远程擦除。"
-                      : "清空设备测量和手动指标，保留成员档案、健康经历、医疗文件和设备绑定。需设备在线并成功读取血压计建立基线后执行。"}
+                      : "清空设备测量和手动指标，保留成员档案、健康经历、医疗文件和设备绑定。需设备在线并成功读取血压计、血糖仪建立基线后执行。"}
               </p>
               <p className="text-xs leading-5 text-muted-foreground">
-                不清除血压计自身记录、已有备份和导出文件。重置后只采集新记录。
+                不清除测量仪器自身记录、已有备份和导出文件。重置后只采集新记录。
               </p>
               <Label className="grid min-w-0 gap-2 text-sm">
                 输入 RESET 确认
@@ -499,13 +500,14 @@ export function DeviceActions({
         。
         {d.profile === "afu-wl-tz-a1"
           ? "唤醒体脂秤验证通知后启用。"
+          : d.profile === guideProfile ? "首次导入按添加时的选择执行，重新绑定只采集新增记录。"
           : "新绑定需唤醒血压计建立基线，启用后只采集新增记录。"}
       </p>
       {d.collector_id ? (
         <ConfirmAction
           {...props}
           disabled={!c || !canManageCollector(c)}
-          label={d.profile === "afu-wl-tz-a1" ? "解绑体脂秤" : "解绑血压计"}
+          label={d.profile === "afu-wl-tz-a1" ? "解绑体脂秤" : d.profile === guideProfile ? "解绑血糖仪" : "解绑血压计"}
           description="停止此设备采集并补传待确认记录，清理对应本地关联。保留健康历史，不影响此采集端的其他设备。"
           run={() => props.api(`devices/${key(d.id)}/unbind`, "POST", {})}
         />

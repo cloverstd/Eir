@@ -60,5 +60,5 @@ if [ "$old_schema" = 1 ]; then
   [ "$old_collectors" = "$legacy_collectors" ] || { echo 'FAIL: legacy collector association changed' >&2; exit 1; }
 fi
 version=$(docker compose exec -T postgres psql -U eir -d eir -At -c 'SELECT max(version) FROM schema_versions')
-[ "$version" = 8 ]
+[ "$version" = 9 ]
 printf 'PASS schema %s-to-%s migration preserved all %s measurement row IDs and values; %s legacy collectors\n' "$old_schema" "$version" "$count_after" "$legacy_collectors"

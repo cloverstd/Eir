@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { glucoseTiming, meals } from "./glucoseDomain";
-import type { ManualMetric } from "./healthDomain";
+import { observationPath, type ManualMetric } from "./healthDomain";
 import { GlucoseFields } from "./glucose";
 import { metricTheme } from "./lib/metricTheme";
 import { api } from "./api";
@@ -68,9 +68,11 @@ export function ManualRecordDialog({
             {name}
           </DialogTitle>
           <DialogDescription>
-            {record
-              ? "保存后将更新这条记录。"
-              : `单位为 ${unit}，可补录历史测量。每次保存为一条独立记录。`}
+            {record?.source === "device"
+              ? "修改仅在 Eir 生效，血糖仪保留原始记录。"
+              : record
+                ? "保存后将更新这条记录。"
+                : `单位为 ${unit}，可补录历史测量。每次保存为一条独立记录。`}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -90,15 +92,14 @@ export function ManualRecordDialog({
             try {
               await action(async () => {
                 try {
-                  const path = `members/${selected}/observations`;
                   await api(
-                    record ? `${path}/${record.source_record_id}` : path,
+                    observationPath(selected, record),
                     record ? "PUT" : "POST",
                     {
                       kind,
                       unit,
                       ...(glucose && {
-                        glucose_timing: fields.get("glucose_timing"),
+                        glucose_timing: fields.get("glucose_timing") || null,
                         meal: fields.get("meal") || null,
                       }),
                       value: Number(fields.get("value")),
@@ -233,7 +234,10 @@ export function ManualReading({
         </span>
       </div>
       <div className="flex flex-wrap items-center justify-between text-xs text-muted-foreground">
-        <time dateTime={row.measured_at}>{time}</time>
+        <span>
+          <time dateTime={row.measured_at}>{time}</time>
+          {row.source === "device" && " · 血糖仪"}
+        </span>
         {children}
       </div>
       {row.notes && (

@@ -79,7 +79,7 @@ ESP32 固件 0.3.11 新增独立的本机诊断页 `GET /radio`、状态 `GET /r
 - `collector_reset`、`factory_reset`：清理本机数据；后者另清除网络并等待重新配网核实。重连状态的 `reset_receipt` 用于恢复丢失终态。
 - `revoke`：已删除关联的撤销通知，不能恢复管理关联。
 
-基线以 `type:baseline_chunk` 事件分块发送，`data` 包含 `device_id,chunk_index,total_chunks,records`；records 为 `{user_slot,hash}` 数组，hash 为原始 16 字节记录的 SHA-256。每块最多 32 条，最多 16 块。空数组是有效空基线，缺失 records 非法。收到 `kind:baseline` 且操作、设备、分块和作用域均匹配的 stored 确认后才能报告 prepared。服务端核实所有分块完整后提交；普通补采也必须排除基线记录。
+基线以 `type:baseline_chunk` 事件分块发送，`data` 包含 `device_id,chunk_index,total_chunks,records`；records 为 `{user_slot,hash}` 数组，欧姆龙 hash 为原始 16 字节记录的 SHA-256，智航使用序号与基准时间的 SHA-256。每块最多 32 条，最多 23 块。空数组是有效空基线，缺失 records 非法。收到 `kind:baseline` 且操作、设备、分块和作用域均匹配的 stored 确认后才能报告 prepared。服务端核实所有分块完整后提交；普通补采也必须排除基线记录。
 
 出厂重置的 `awaiting_provisioning` 不是已完成。新入网后核实持久化回执，页面才显示完成。在线删除响应里的 `device_cleanup_confirmed:false` 明确表示仅服务端撤销，不能推断设备本地已清理。旧协议既有设备可以继续采集，但不开放新远程生命周期操作；新设备不能通过心跳或测量自动成为已绑定采集端。
 
@@ -156,8 +156,24 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 - 新表单要求选择时段。为兼容旧客户端，两个字段均缺失或为空值（`null`）时，新增血糖标为未标注，编辑已有血糖保留原标注。指定时段并省略餐次或传入 `null` 可清空餐次。改为其他指标时清空两个字段。
 - 每次新增独立保存。写入响应、`GET /api/v1/health/observations` 和离线快照的 `observations` 返回两个可空字段。血糖图读取逐次记录，`health/statistics` 保留原汇总语义。设备和 MQTT 协议不变。
 
+## 编辑与删除血糖仪记录
+
+对 `source=device` 且 `kind=blood_glucose` 的记录，使用 `/api/v1/members/{member}/device-glucose/{id}`，其中 `id` 取自 `source_record_id`。仅允许操作当前属于该成员的有效血糖仪记录，其他记录返回 404。
+
+- `PUT` 使用上方血糖请求格式，完整替换展示值、时间、时段、餐次和备注。时段与餐次均省略或传 `null` 时清除标注。返回统一指标记录，来源仍为设备。
+- `DELETE` 返回 204。记录从指标查询、统计及后续离线快照移除。数据库保留原始读数、设备时间、指纹和审计信息。同一设备重传原记录时仍确认接收，不覆盖修正或恢复已删除记录。
+- 数据库版本 9 新增可空字段。已有血糖无需重新导入。成员绑定仍使用原测量时间，编辑和删除均不向血糖仪发送指令。
+
 ## 自动备份 API
 
 备份只由服务端执行，无新增 MQTT 主题、采集端指令或固件依赖。使用 `POST /api/v1/backups/unlock` 解锁后，将短时令牌放入 `Authorization: Bearer <token>`。除解锁外，所有备份请求均需令牌，使用 `POST /api/v1/backups/lock` 注销。该接口组不进入离线快照、IndexedDB 或 MCP。
 
 `key` 返回一次性恢复文件，客户端通过 `activate` 仅回传文件摘要。`targets` 接受 WebDAV 或 S3 配置，`run` 只负责排队，完成状态从 `status` 和 `targets/{id}/history` 查询。`targets/{id}/verify` 可回读密文，或验证 CLI 回执。具体字段见 OpenAPI，存储布局见[自动加密备份与恢复](backup.md)。
+
+## 罗氏智航自动采集
+
+- 创建测量设备使用 `profile=roche-accu-chek-guide`、`model=Accu-Chek Guide`，指定广播地址与地址类型。服务端检查采集端的 profiles 声明。单人设备固定使用 `user_slot=1`，由成员绑定的有效期决定历史归属。
+- `import_history` 仅在新增智航时可用。API 省略默认为 false，页面默认勾选。选择导入时首次 device_bind prepare 发送空基线，首次成功 commit 后清除此选择。其他绑定和数据重置必须得到完整快照才能准备基线。采集端本地 `POST /guide-pin` 从 0.3.16 起仅在显式智航配对期间接受一次六位数字，暂存于内存，待匹配连接请求输入后提交。断开、超时或结束即清除。GET 返回配对进度及事件状态码，不包含配对码。格式错误返回 400，无任务或重复提交返回 409，详见 [本机 OpenAPI](../firmware/openapi.json)。
+- 蓝牙使用 [Glucose Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/GLS_v1.0.1/out/en/index-en.html)。先枚举主服务，限定特征和描述符搜索范围为唯一的 0x1808，不使用私有服务下同编号的控制点。启用测量 2A18、可选上下文 2A34 通知和 2A52 指示。RACP 发送 `04 01` 查询总数，非空时发送 `01 01` 请求全部读数。最多 720 条。仅完整响应计数一致时替换待上传快照。首次推送与历史返回按序号和基准时间合并。采集器不写仪器时钟，不请求删除历史。
+- 复用 MQTT v2 measurements、acks 和现有实例、绑定、数据代次。raw_hex 是原始 2A18 小端字节，服务端按设备时区解析基准时间与有符号分钟偏移、SFLOAT 和浓度单位，统一保存 mmol/L。拒绝质控液、特殊值、无效日期及故障读数。上下文不参与去重或时段推断。
+- 完整快照分批进入持久队列，队列已有 48 条时暂停追加智航数据，为其他设备留出空间。重启时可重放待上传文件。已排队进度与服务端 ACK 分离。补采清除已排队快照，保留基线及服务端历史。服务端按设备 UUID、原始序号和基准时间（raw[1:10]）计算唯一指纹，跨消息 ID 和上下文标志变化去重。对应健康指标为 `blood_glucose`、`source=device`，复用健康查询和离线快照。

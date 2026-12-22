@@ -98,6 +98,19 @@ export function memberAge(
   return `${member.birth_date ? "" : "约 "}${age} 岁`;
 }
 
+export function canEditObservation(row: Row) {
+  return (
+    !row.estimated &&
+    (row.source === "manual" ||
+      (row.source === "device" && row.kind === "blood_glucose"))
+  );
+}
+
+export function observationPath(member: string, row?: Row | null) {
+  const resource = row?.source === "device" ? "device-glucose" : "observations";
+  return `members/${member}/${resource}${row ? `/${row.source_record_id}` : ""}`;
+}
+
 export type ManualMetric = "waist" | "blood_glucose";
 
 // Latest readings are independent of the date and timing filters on the chart.

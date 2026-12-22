@@ -7,6 +7,8 @@ import { useQueryState } from "./routing";
 import { useResource } from "./realtime";
 import { rangeBounds } from "./dateDomain";
 import {
+  canEditObservation,
+  observationPath,
   healthQuery,
   loadObservationSeries,
   manualMetricReport,
@@ -338,7 +340,7 @@ export function ManualMetricPage({
                           : selected.find((m) => m.id === row.member_id)?.name
                       }
                     >
-                      {!offline && row.source === "manual" && (
+                      {!offline && canEditObservation(row) && (
                         <div className="flex gap-1">
                           <Button
                             size="sm"
@@ -350,13 +352,13 @@ export function ManualMetricPage({
                           </Button>
                           <ConfirmAction
                             label="删除"
-                            description={`确认删除 ${date(row.measured_at)} 的${name}记录？`}
+                            description={`确认删除 ${date(row.measured_at)} 的${name}记录？${row.source === "device" ? "再次同步不会恢复这条记录。" : ""}`}
                             busy={busy}
                             action={action}
                             message={`${name}记录已删除`}
                             run={() =>
                               api(
-                                `members/${row.member_id}/observations/${row.source_record_id}`,
+                                observationPath(row.member_id, row),
                                 "DELETE",
                               )
                             }

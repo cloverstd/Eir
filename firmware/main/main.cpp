@@ -1,5 +1,7 @@
 #include "driver/gpio.h"
 #include "eir.h"
+#include "guide.h"
+#include <memory>
 #include "ble_runtime.h"
 #include "radio_test.h"
 #include "esp_app_desc.h"
@@ -143,7 +145,7 @@ std::vector<Device> devices() {
     d.hardware_id = str(v,"hardware_id");
     d.address_type = num(v, "address_type");
     d.enabled = !cJSON_IsFalse(cJSON_GetObjectItem(v,"enabled"));
-    if (!d.id.empty() && (d.profile == "omron-hem-7374t1" || d.profile=="afu-wl-tz-a1"))
+    if (!d.id.empty() && (d.profile == "omron-hem-7374t1" || d.profile=="afu-wl-tz-a1" || d.profile==guide::profile))
       out.push_back(d);
   }
   cJSON_Delete(j);
@@ -200,11 +202,26 @@ std::string record_fingerprint(int u, const std::vector<uint8_t> &r) {
   return hex(digest,32);
 }
 bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
-  if (r.size() != 16 || r[0] > 0xe1)
+  const bool glucose = d.profile == guide::profile;
+  if (glucose && (r.size()<10 || r.size()>17)) return false;
+  if (!glucose && (r.size() != 16 || r[0] > 0xe1))
     return true;
   std::lock_guard<std::mutex> l(queue_mutex);
   FILE *baseline=fopen(("/data/baseline-"+d.id).c_str(),"rb");
-  if(baseline){ char line[80]; auto fp=record_fingerprint(u,r); bool excluded=false; while(fgets(line,sizeof(line),baseline)) if(std::string(line)==std::to_string(u)+":"+fp+"\n") excluded=true; fclose(baseline); if(excluded)return true; }
+  if (!baseline && glucose) return false;
+  if (baseline) {
+    char line[80];
+    auto fp=record_fingerprint(u,glucose ? std::vector<uint8_t>(r.begin()+1,r.begin()+10) : r);
+    std::string target=std::to_string(u)+":"+fp+"\n";
+    bool excluded=false;
+    while(fgets(line,sizeof(line),baseline)) {
+      if (target==line) {excluded=true;break;}
+    }
+    bool valid=!fp.empty() && !ferror(baseline);
+    fclose(baseline);
+    if (!valid) return false;
+    if (excluded) return true;
+  }
   auto scope=cJSON_Parse(lifecycle_snapshot().c_str());auto scope_key=str(scope,"binding_id")+":"+str(scope,"data_epoch");cJSON_Delete(scope);
   auto raw = hex(r.data(), r.size());
   std::string key = scope_key + ":" + d.id + ":" + std::to_string(u) + ":" + raw;
@@ -216,7 +233,11 @@ bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
   std::string id = hex(digest, 16), path = "/data/q-" + id + ".json";
   if (file_exists(path))
     return true;
-  if (queue_files().size() >= 192) {
+  // Retain the rest of the Guide snapshot on disk, leaving queue space
+  // for cuff and scale measurements even during an offline backfill.
+  const size_t queued = queue_files().size();
+  if (glucose && queued >= 48) return false;
+  if (queued >= 192) {
     error("Persistent queue full; collection paused");
     return false;
   }
@@ -228,7 +249,7 @@ bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
   cJSON_AddStringToObject(j, "device_id", d.id.c_str());
   cJSON_AddStringToObject(j, "profile", d.profile.c_str());
   cJSON_AddNumberToObject(j, "user_slot", u);
-  cJSON_AddNumberToObject(j, "record_sequence", omron::le16(&r[10]));
+  cJSON_AddNumberToObject(j, "record_sequence", glucose ? guide::le16(&r[1]) : omron::le16(&r[10]));
   cJSON_AddStringToObject(j, "raw_hex", raw.c_str());
   auto s = js(j);
   cJSON_Delete(j);
@@ -305,6 +326,7 @@ static std::string status() {
   auto caps=cJSON_AddObjectToObject(j,"capabilities");
   cJSON_AddBoolToObject(caps,"signals",true);
   auto profiles=cJSON_AddArrayToObject(caps,"profiles");cJSON_AddItemToArray(profiles,cJSON_CreateString("omron-hem-7374t1"));cJSON_AddItemToArray(profiles,cJSON_CreateString("afu-wl-tz-a1"));
+  cJSON_AddItemToArray(profiles,cJSON_CreateString(guide::profile));
   cJSON_AddNumberToObject(caps,"max_scales",2);cJSON_AddNumberToObject(caps,"max_connections",3);
   auto configured=cJSON_AddArrayToObject(j,"devices");
   for(const auto &d:devices()) {
@@ -474,11 +496,32 @@ static void baseline_ack(cJSON *j) {
 static bool send_baselines(const std::string &id,const std::string &device) {
   for(auto d:devices()) {
     if(!device.empty()&&device!=d.id)continue;
-    FILE *f=fopen(("/data/staged-"+d.id).c_str(),"rb");if(!f)return false;std::vector<std::string> lines;char b[80];while(fgets(b,sizeof(b),f))lines.emplace_back(b);fclose(f);
-    int total=std::max(1,int((lines.size()+31)/32));
+    // Stream fixed-width slot:sha256 lines, including an empty activation baseline.
+    std::unique_ptr<FILE,decltype(&fclose)> f(fopen(("/data/staged-"+d.id).c_str(),"rb"),fclose);
+    if(!f || fseek(f.get(),0,SEEK_END)) return false;
+    long bytes=ftell(f.get());
+    if(bytes<0 || bytes%67 || bytes>720*67 || fseek(f.get(),0,SEEK_SET)) return false;
+    int count=bytes/67;
+    int total=std::max(1,(count+31)/32);
     for(int chunk=0;chunk<total;++chunk) {
-      auto data=cJSON_CreateObject();cJSON_AddStringToObject(data,"device_id",d.id.c_str());cJSON_AddNumberToObject(data,"chunk_index",chunk);cJSON_AddNumberToObject(data,"total_chunks",total);auto records=cJSON_AddArrayToObject(data,"records");
-      for(size_t i=chunk*32;i<std::min(lines.size(),size_t((chunk+1)*32));++i){auto r=cJSON_CreateObject();cJSON_AddNumberToObject(r,"user_slot",lines[i][0]-'0');cJSON_AddStringToObject(r,"hash",lines[i].substr(2,64).c_str());cJSON_AddItemToArray(records,r);}
+      auto data=cJSON_CreateObject();
+      cJSON_AddStringToObject(data,"device_id",d.id.c_str());
+      cJSON_AddNumberToObject(data,"chunk_index",chunk);
+      cJSON_AddNumberToObject(data,"total_chunks",total);
+      auto records=cJSON_AddArrayToObject(data,"records");
+      for(int i=chunk*32;i<std::min(count,(chunk+1)*32);++i) {
+        char b[68];
+        if(!fgets(b,sizeof(b),f.get()) || strlen(b)!=67 || b[1]!=':' || b[66]!='\n') {
+          cJSON_Delete(data);
+          return false;
+        }
+        b[66]=0;
+        auto r=cJSON_CreateObject();
+        cJSON_AddNumberToObject(r,"user_slot",b[0]-'0');
+        cJSON_AddStringToObject(r,"hash",b+2);
+        cJSON_AddItemToArray(records,r);
+      }
+      if(cJSON_GetArraySize(records)!=std::min(32,count-32*chunk)) {cJSON_Delete(data);return false;}
       auto payload=js(data);cJSON_Delete(data);
       {std::lock_guard<std::mutex> lock(baseline_mutex);expected_baseline_ack=id+":"+d.id+":"+std::to_string(chunk);chunk_acked=false;}
       bool ack=false;for(int wait=0;wait<90&&!ack;++wait){if(wait%5==0)event(id,"baseline_chunk","running",payload);vTaskDelay(pdMS_TO_TICKS(1000));std::lock_guard<std::mutex> lock(baseline_mutex);ack=chunk_acked;}
@@ -573,10 +616,10 @@ static void lifecycle_run(void *arg) {
   bool ok=true; std::string failure;
   bool draining=type=="collector_unbind"||type=="device_unbind";
   if(draining) {
-    for(int n=0;n<180;++n) { bool empty; {std::lock_guard<std::mutex> l(queue_mutex); empty=queue_files().empty();} if(empty)break; if(n==179){ok=false;failure="Upload queue has not drained; retry when broker and Eir are available";} vTaskDelay(pdMS_TO_TICKS(1000)); }
+    for(int n=0;n<180;++n) { bool empty=guide_drain_all(); {std::lock_guard<std::mutex> l(queue_mutex); empty=empty && queue_files().empty();} if(empty)break; if(n==179){ok=false;failure="Upload queue has not drained; retry when broker and Eir are available";} vTaskDelay(pdMS_TO_TICKS(1000)); }
   }
   if(ok && get("life_snapshot")!=id && phase!="commit" && (type=="device_bind" || type=="device_unbind" || type=="prepare_data_reset" || type=="collector_unbind" || type=="collector_reset" || type=="factory_reset" || type=="revoke")) {
-    ok=ble_lifecycle(type,device);
+    ok=ble_lifecycle(type,device,cJSON_IsTrue(cJSON_GetObjectItem(j,"import_history")));
     if(!ok)failure="BLE cleanup or baseline failed; wake the assigned device and retry; see logs";
   }
   if(ok && phase!="commit" && (type=="prepare_data_reset" || type=="device_bind")) {
@@ -779,7 +822,7 @@ static void provisioning() {
 }
 extern const char radio_page_start[] asm("_binary_radio_html_start");
 static const char *page =
-    R"HTML(<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Eir 采集器</title><style>body{font:16px system-ui;max-width:640px;margin:24px auto;padding:16px;background:#f1f5f2;color:#18392e}input,button{padding:12px;margin:5px 0;width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{background:#256a54;color:white;border:0;border-radius:8px}</style><h1>Eir 采集器</h1><p><a href="/radio">打开蓝牙 / Wi-Fi 摆放测试 →</a></p><pre id="status"></pre><h2>网络配置</h2><form id="form"><input name="ssid" placeholder="Wi-Fi SSID" required maxlength="32"><input name="password" type="password" placeholder="Wi-Fi 密码（留空保留）"><input name="mqtt_uri" placeholder="mqtt://主机:1883" required><input name="mqtt_username" placeholder="MQTT 用户名"><input name="mqtt_password" type="password" placeholder="MQTT 密码（留空保留）"><button>保存并重启</button></form><h2>蓝牙诊断</h2><button onclick="fetch('/scan',{method:'POST'})">扫描支持采集的设备</button><pre id="scan"></pre><input id="device" placeholder="Eir 中的设备 UUID"><button onclick="fetch('/read',{method:'POST',body:JSON.stringify({device_id:device.value})})">读取指定已分配设备</button><a href="/logs">下载日志</a> · <a href="/backup">下载注册备份</a><h2>固件升级</h2><input id="file" type="file" accept=".bin"><input id="sha" placeholder="固件 SHA-256（64 位）"><button onclick="upload()">上传并升级</button><pre id="result"></pre><script>async function refresh(){document.getElementById("status").textContent=JSON.stringify(await(await fetch('/status')).json(),null,2);scan.textContent=JSON.stringify(await(await fetch('/scan')).json(),null,2)}form.onsubmit=async e=>{e.preventDefault();let r=await fetch('/config',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});result.textContent=await r.text()};async function upload(){if(!file.files[0])return;let r=await fetch('/ota',{method:'POST',headers:{'X-SHA256':sha.value},body:file.files[0]});result.textContent=await r.text()}fetch("/config").then(r=>r.json()).then(c=>Object.entries(c).forEach(([k,v])=>{if(form.elements[k])form.elements[k].value=v}));refresh();setInterval(refresh,5000);</script></html>)HTML";
+    R"HTML(<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Eir 采集器</title><style>body{font:16px system-ui;max-width:640px;margin:24px auto;padding:16px;background:#f1f5f2;color:#18392e}input,button{padding:12px;margin:5px 0;width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{background:#256a54;color:white;border:0;border-radius:8px}</style><h1>Eir 采集器</h1><p><a href="/radio">打开蓝牙 / Wi-Fi 摆放测试 →</a></p><h2>罗氏智航配对</h2><p id="guideStatus" role="status">检查配对任务…</p><form id="guideForm"><input type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" id="guideCode" autocomplete="off" placeholder="仪器屏幕上的六位配对码" required><button disabled id="guideSubmit">提交配对码</button></form><p id="guideResult" role="status"></p><script>async function checkGuide(){try{const {state}=await(await fetch('/guide-pin')).json();guideSubmit.disabled=!['connecting','enter_code'].includes(state);guideStatus.textContent=({idle:'没有进行中的配对。请先在 Eir 设备管理中添加智航或选择「配对 / 重新配对」。',connecting:'正在连接智航，可以提交当前配对码。',enter_code:'蓝牙已连接，请立即输入仪器显示的六位码。',queued:'已收到配对码，等待仪器请求。',authenticating:'正在认证，请勿重复提交。'})[state]}catch{guideSubmit.disabled=true;guideStatus.textContent='采集器暂时离线'}finally{setTimeout(checkGuide,1500)}}checkGuide();guideForm.onsubmit=async e=>{e.preventDefault();let req=fetch('/guide-pin',{method:'POST',body:guideCode.value});guideCode.value='';guideResult.textContent=await(await req).text()}</script><pre id="status"></pre><h2>网络配置</h2><form id="form"><input name="ssid" placeholder="Wi-Fi SSID" required maxlength="32"><input name="password" type="password" placeholder="Wi-Fi 密码（留空保留）"><input name="mqtt_uri" placeholder="mqtt://主机:1883" required><input name="mqtt_username" placeholder="MQTT 用户名"><input name="mqtt_password" type="password" placeholder="MQTT 密码（留空保留）"><button>保存并重启</button></form><h2>蓝牙诊断</h2><button onclick="fetch('/scan',{method:'POST'})">扫描支持采集的设备</button><pre id="scan"></pre><input id="device" placeholder="Eir 中的设备 UUID"><button onclick="fetch('/read',{method:'POST',body:JSON.stringify({device_id:device.value})})">读取指定已分配设备</button><a href="/logs">下载日志</a> · <a href="/backup">下载注册备份</a><h2>固件升级</h2><input id="file" type="file" accept=".bin"><input id="sha" placeholder="固件 SHA-256（64 位）"><button onclick="upload()">上传并升级</button><pre id="result"></pre><script>async function refresh(){document.getElementById("status").textContent=JSON.stringify(await(await fetch('/status')).json(),null,2);scan.textContent=JSON.stringify(await(await fetch('/scan')).json(),null,2)}form.onsubmit=async e=>{e.preventDefault();let r=await fetch('/config',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});result.textContent=await r.text()};async function upload(){if(!file.files[0])return;let r=await fetch('/ota',{method:'POST',headers:{'X-SHA256':sha.value},body:file.files[0]});result.textContent=await r.text()}fetch("/config").then(r=>r.json()).then(c=>Object.entries(c).forEach(([k,v])=>{if(form.elements[k])form.elements[k].value=v}));refresh();setInterval(refresh,5000);</script></html>)HTML";
 static std::string body(httpd_req_t *r, int max = 4096) {
   if (r->content_len > max)
     return "";
@@ -816,6 +859,22 @@ static esp_err_t http(httpd_req_t *r) {
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
   if (uri == "/")
     return httpd_resp_send(r, page, HTTPD_RESP_USE_STRLEN);
+  if (uri == "/guide-pin") {
+    if (r->method == HTTP_GET) {
+      auto state = guide_state();
+      httpd_resp_set_type(r, "application/json");
+      return httpd_resp_send(r, state.c_str(), state.size());
+    }
+    int result = guide_pin(body(r, 6));
+    if (result == 400)
+      return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "请输入六位数字");
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    if (result == 409) {
+      httpd_resp_set_status(r, "409 Conflict");
+      return httpd_resp_sendstr(r, "当前没有可提交的配对任务。请先在 Eir 设备管理发起配对，已提交的码无需重复输入。");
+    }
+    return httpd_resp_sendstr(r, "已接收，请查看血糖仪上的配对结果");
+  }
   if (uri == "/radio") {
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     return httpd_resp_send(r, radio_page_start, HTTPD_RESP_USE_STRLEN);
@@ -1134,18 +1193,18 @@ extern "C" void app_main() {
   }
   cJSON_Delete(j);
   httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
-  hc.max_uri_handlers = 15;
+  hc.max_uri_handlers = 17;
   hc.stack_size = 8192;
   httpd_handle_t server;
   ESP_ERROR_CHECK(httpd_start(&server, &hc));
-  for (auto path : {"/", "/status", "/scan", "/logs", "/backup", "/config", "/scale-diagnostics", "/radio", "/radio/status"}) {
+  for (auto path : {"/guide-pin", "/", "/status", "/scan", "/logs", "/backup", "/config", "/scale-diagnostics", "/radio", "/radio/status"}) {
     httpd_uri_t u{};
     u.uri = path;
     u.method = HTTP_GET;
     u.handler = http;
     httpd_register_uri_handler(server, &u);
   }
-  for (auto path : {"/config", "/scan", "/read", "/ota", "/scale-diagnostics", "/radio/scan"}) {
+  for (auto path : {"/guide-pin", "/config", "/scan", "/read", "/ota", "/scale-diagnostics", "/radio/scan"}) {
     httpd_uri_t u{};
     u.uri = path;
     u.method = HTTP_POST;

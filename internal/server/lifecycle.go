@@ -156,7 +156,7 @@ func (s *Server) unbindMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Future-clock records are reassigned only when automatic; historical records stay untouched.
-	_, e = tx.Exec(ctx, `WITH changed AS(SELECT id,to_jsonb(m) previous FROM measurements m WHERE device_id=$1 AND user_slot=$2 AND measured_at>=$3 AND NOT manual_assignment AND member_id=(SELECT member_id FROM bindings WHERE id::text=$4)), upd AS(UPDATE measurements m SET member_id=NULL FROM changed c WHERE m.id=c.id RETURNING m.id,c.previous,to_jsonb(m) current) INSERT INTO measurement_audit(measurement_id,previous,current) SELECT id,previous,current FROM upd`, device, slot, cutoff, r.PathValue("id"))
+	_, e = tx.Exec(ctx, `WITH changed AS(SELECT id,to_jsonb(m) previous FROM measurements m WHERE device_id=$1 AND user_slot=$2 AND measured_at>=$3 AND glucose_deleted_at IS NULL AND NOT manual_assignment AND member_id=(SELECT member_id FROM bindings WHERE id::text=$4)), upd AS(UPDATE measurements m SET member_id=NULL FROM changed c WHERE m.id=c.id RETURNING m.id,c.previous,to_jsonb(m) current) INSERT INTO measurement_audit(measurement_id,previous,current) SELECT id,previous,current FROM upd`, device, slot, cutoff, r.PathValue("id"))
 	if e != nil {
 		fail(w, e)
 		return

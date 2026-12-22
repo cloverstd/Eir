@@ -62,6 +62,21 @@ const server = http.createServer(async (req, res) => {
     }
     let body;
     const observationPath = url.pathname.match(/^\/api\/v1\/members\/([^/]+)\/observations(?:\/([^/]+))?$/);
+    const meterPath = url.pathname.match(/^\/api\/v1\/members\/([^/]+)\/device-glucose\/([^/]+)$/);
+    if (meterPath) {
+      const row = observations.find(o => o.source === 'device' && o.member_id === meterPath[1] && o.source_record_id === meterPath[2]);
+      assert(row);
+      if (req.method === 'DELETE') {
+        observations = observations.filter(o => o !== row);
+        res.writeHead(204); res.end(); changed(); return;
+      }
+      assert.equal(req.method, 'PUT');
+      let raw = ''; for await (const chunk of req) raw += chunk;
+      const input = JSON.parse(raw);
+      assert.equal(input.kind, 'blood_glucose');
+      Object.assign(row, input);
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(row)); changed(); return;
+    }
     if (observationPath && req.method !== 'GET') {
       let raw = ''; for await (const chunk of req) raw += chunk;
       const input = raw ? JSON.parse(raw) : null;
@@ -82,7 +97,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.endsWith('/members')) body = members;
     else if (url.pathname.endsWith('/operations') || url.pathname.endsWith('/devices')) body = [];
-    else if (url.pathname.endsWith('/health/metrics')) body = [{ kind: 'weight', unit: 'kg', min: 1, max: 500 }, { kind: 'waist', unit: 'cm', min: 10, max: 400 }];
+    else if (url.pathname.endsWith('/health/metrics')) body = [{ kind: 'blood_glucose', unit: 'mmol/L', min: 0.1, max: 100 }, { kind: 'weight', unit: 'kg', min: 1, max: 500 }, { kind: 'waist', unit: 'cm', min: 10, max: 400 }];
     else if (url.pathname.endsWith('/health/observations')) {
       const q = url.searchParams;
       observationQueries.push(new URLSearchParams(q));
@@ -94,7 +109,7 @@ const server = http.createServer(async (req, res) => {
       if (failWaist && q.get('kind') === 'waist') {
         res.writeHead(422, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '模拟腰围查询失败' })); return;
       }
-      const items = observations.filter(row => (!q.get('member_id') || row.member_id === q.get('member_id')) &&
+      const items = observations.filter(row => (!q.get('source') || row.source === q.get('source')) && (!q.get('member_id') || row.member_id === q.get('member_id')) &&
         (!q.get('kind') || row.kind === q.get('kind')) && (!q.get('from') || Date.parse(row.measured_at) >= Date.parse(q.get('from'))) &&
         (!q.get('to') || Date.parse(row.measured_at) < Date.parse(q.get('to'))))
         .sort((a, b) => Date.parse(b.measured_at) - Date.parse(a.measured_at) || a.id.localeCompare(b.id));
@@ -528,6 +543,40 @@ const server = http.createServer(async (req, res) => {
       await page.screenshot({ path: path.join(output, `waist-page-${width}.png`) });
     }
     console.log('PASS waist shortcut and navigation, member isolation, latest, 206 points, pagination, custom range and CRUD');
+    const meterID = randomUUID();
+    const meter = { id: meterID + ':blood_glucose', source_record_id: meterID, member_id: members[0].id,
+      source: 'device', kind: 'blood_glucose', unit: 'mmol/L', value: 5.6, measured_at: '2026-10-15T00:00:37Z' };
+    observations.push(meter);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + '/glucose?member_id=' + meter.member_id);
+    const imported = page.locator('article').filter({hasText:'血糖仪'});
+    await expect(imported).toContainText('未标注');
+    await imported.getByText('编辑').click();
+    await edit.getByLabel('血糖（mmol/L）').fill('6.25');
+    await edit.getByText('餐二', {exact:true}).click();
+    await edit.getByText('午餐', {exact:true}).click();
+    await edit.getByLabel('备注（可选）').fill('合成仪器记录');
+    await page.screenshot({ path: path.join(output, 'meter-edit-390.png') });
+    await edit.getByRole('button', {name:'保存血糖'}).click();
+    await expect(imported).toContainText('餐二 · 午餐');
+    await expect(imported).toContainText('合成仪器记录');
+    await expect(page.getByText(/最新血糖/)).toContainText('6.25');
+    assert.equal(meter.measured_at, '2026-10-15T00:00:37Z');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.goto(base + '/members/' + meter.member_id + '/metrics?kind=blood_glucose&source=device');
+    await imported.getByText('编辑指标').click();
+    const form = page.locator('#metric-form');
+    await expect(form.getByRole('combobox')).toBeDisabled();
+    await form.getByText('未标注', {exact:true}).click();
+    await form.getByText('保存指标').click();
+    await expect(imported).toContainText('未标注');
+    assert.equal(meter.meal, null);
+    assert.equal(new URL(page.url()).searchParams.get('source'), 'device');
+    await imported.getByText('删除指标').click();
+    await page.getByRole('button', {name:'确认删除指标'}).click();
+    await expect(imported).toHaveCount(0);
+    assert(!observations.includes(meter));
+    console.log('PASS imported glucose editing, labels, source filter, timestamp precision and deletion at 390px');
     assert.deepEqual(errors, []);
     console.log('PASS synthetic overview: stable SSE/offline refresh DOM/layout/scroll/focus, updated readings/charts, empty states, 6 charts, member cards, waist CRUD/SSE, decimal backfill, >200 points, validation, failure recovery, member isolation, date filters, zoom, Shanghai presets and reloads, visible picker panels, 390/1440px layouts');
   } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

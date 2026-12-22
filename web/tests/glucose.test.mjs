@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { glucoseView, glucoseTiming } from "../src/glucoseDomain.ts";
 import {
+  canEditObservation,
+  observationPath,
   healthQuery,
   loadObservationSeries,
   manualMetricReport,
@@ -150,4 +152,22 @@ test("overview glucose series never connect different members or timings", () =>
     referenceFor("blood_glucose", { birth_date: "1998-01-01", sex: "male" }),
     undefined,
   );
+});
+
+test("meter glucose edits target the source UUID and leave other device readings read-only", () => {
+  const meter = {
+    ...reading(1, null, 5.6),
+    id: "1:blood_glucose",
+    source_record_id: "1",
+    source: "device",
+  };
+  assert.equal(canEditObservation(meter), true);
+  assert.equal(observationPath("a", meter), "members/a/device-glucose/1");
+  assert.equal(canEditObservation({ ...meter, kind: "weight" }), false);
+  assert.equal(canEditObservation({ ...meter, kind: "blood_pressure" }), false);
+  const manual = { ...meter, source: "manual", id: "1" };
+  assert.equal(canEditObservation(manual), true);
+  assert.equal(canEditObservation({ ...manual, estimated: true }), false);
+  assert.equal(observationPath("a", manual), "members/a/observations/1");
+  assert.equal(observationPath("a"), "members/a/observations");
 });

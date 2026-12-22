@@ -150,7 +150,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/v1/collectors/{id}", s.collector)
 	m.HandleFunc("POST /api/v1/collectors/{id}/commands", s.command)
 	m.HandleFunc("GET /api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
-		s.list(w, r, "SELECT d.*,(SELECT max(measured_at) FROM measurements WHERE device_id=d.id) AS last_measured_at FROM devices d ORDER BY created_at")
+		s.list(w, r, "SELECT d.*,(SELECT max(measured_at) FROM measurement_details WHERE device_id=d.id) AS last_measured_at FROM devices d ORDER BY created_at")
 	})
 	m.HandleFunc("POST /api/v1/devices", s.device)
 	m.HandleFunc("PATCH /api/v1/devices/{id}", s.deviceSettings)
@@ -158,7 +158,7 @@ func (s *Server) Handler() http.Handler {
 		s.list(w, r, "SELECT b.*,m.name AS member_name FROM bindings b JOIN members m ON m.id=b.member_id WHERE ($1='' OR device_id::text=$1) ORDER BY effective_from DESC", r.URL.Query().Get("device_id"))
 	})
 	m.HandleFunc("GET /api/v1/bindings/preview", func(w http.ResponseWriter, r *http.Request) {
-		s.one(w, r, "SELECT count(*) AS unassigned_count FROM measurements WHERE device_id::text=$1 AND user_slot::text=$2 AND member_id IS NULL AND measured_at IS NOT NULL AND NOT manual_assignment", r.URL.Query().Get("device_id"), r.URL.Query().Get("user_slot"))
+		s.one(w, r, "SELECT count(*) AS unassigned_count FROM measurements WHERE device_id::text=$1 AND user_slot::text=$2 AND member_id IS NULL AND measured_at IS NOT NULL AND glucose_deleted_at IS NULL AND NOT manual_assignment", r.URL.Query().Get("device_id"), r.URL.Query().Get("user_slot"))
 	})
 	m.HandleFunc("POST /api/v1/bindings", s.binding)
 	m.HandleFunc("GET /api/v1/measurements", s.measurements)

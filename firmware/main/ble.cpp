@@ -1,4 +1,13 @@
 #include "eir.h"
+#include "guide.h"
+#include "guide_pair.h"
+// NimBLE must define NIMBLE_BLE_SM before ble_sm.h is first parsed.
+// Otherwise ble_sm_inject_io becomes an unconditional BLE_HS_ENOTSUP stub.
+#include "nimble/nimble_opt.h"
+#include "host/ble_hs.h"
+#ifdef ble_sm_inject_io
+#error "Guide pairing requires the real NimBLE security manager"
+#endif
 #include "ble_runtime.h"
 #include "radio_test.h"
 #include "afu_protocol.h"
@@ -8,8 +17,9 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "host/ble_hs.h"
 #include "host/ble_hs_pvcy.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -31,7 +41,7 @@ struct Seen {
   int rssi;
   std::string name, signature;
   int64_t when;
-  bool pairing_mode=false;
+  bool pairing_mode=false, glucose=false;
 };
 std::mutex bm;
 std::map<std::string, Seen> seen;
@@ -44,15 +54,38 @@ struct Packet {uint16_t handle,len;uint8_t bytes[256];};
 struct CuffConnection {
   QueueHandle_t notifications=nullptr;
   SemaphoreHandle_t done=nullptr,security_done=nullptr;
-  int security_result=0,result=0;
+  std::atomic<int> security_result{0};
+  int result=0;
   const char *stage="idle";
   std::string device_id;
   std::atomic<uint16_t> conn{BLE_HS_CONN_HANDLE_NONE};
-  uint16_t tx=0,rx=0,auth=0,model=0,serial=0,rx_cccd=0,auth_cccd=0;
+  guide::ServiceRange glucose_service;
+  uint16_t context_cccd=0,tx=0,rx=0,auth=0,model=0,serial=0,rx_cccd=0,auth_cccd=0;
   std::vector<uint16_t> declarations;
   std::vector<uint8_t> read_value;
 } cuff;
-std::atomic<bool> ready{false};
+std::atomic<bool> ready{false}, guide_pairing{false}, overflow{false};
+guide::Pairing guide_prompt;
+std::atomic<int> guide_action{-1}, guide_injection{-1}, guide_disconnect{-1};
+bool glucose_session = false;
+struct GuideSecurity {
+  GuideSecurity(bool pairing) {
+    if (pairing) {
+      guide_action = guide_injection = guide_disconnect = -1;
+      guide_prompt.reset(true);
+      guide_pairing = true;
+      ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_ONLY;
+      ble_hs_cfg.sm_mitm = 1;
+    }
+  }
+  ~GuideSecurity() {
+    if (guide_pairing.exchange(false)) {
+      guide_prompt.reset();
+      ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+      ble_hs_cfg.sm_mitm = 0;
+    }
+  }
+};
 std::string addrstr(const ble_addr_t &a) {
   char b[18];
   snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", a.val[5], a.val[4],
@@ -91,7 +124,10 @@ int gap(ble_gap_event *e, void *) {
     for (int i = 0; i < f.num_uuids16; i++)
       if (f.uuids16[i].value == 0xfe4a)
         omron = true;
-    if (!omron)
+    bool glucose = f.name && guide::advertised(std::string((char *)f.name, f.name_len));
+    for (int i = 0; i < f.num_uuids16; ++i)
+      glucose |= f.uuids16[i].value == 0x1808;
+    if (!omron && !glucose)
       break;
     ble_addr_t advertiser=e->disc.addr;
 #if MYNEWT_VAL(BLE_HOST_BASED_PRIVACY)
@@ -100,13 +136,16 @@ int gap(ble_gap_event *e, void *) {
     advertiser=e->disc.ota_addr;
 #endif
     Seen s{advertiser, e->disc.rssi,
-           f.name ? std::string((char *)f.name, f.name_len) : "OMRON", "",
+           f.name ? std::string((char *)f.name, f.name_len) : (glucose ? "Glucose" : "OMRON"), "",
            esp_timer_get_time()};
-    s.pairing_mode = f.mfg_data_len>=4 && (f.mfg_data[3]&8);
+    s.glucose = glucose;
+    s.pairing_mode = !glucose && f.mfg_data_len>=4 && (f.mfg_data[3]&8);
     if (f.mfg_data)
       s.signature.assign((char *)f.mfg_data, f.mfg_data_len);
     std::lock_guard<std::mutex> l(bm);
-    seen[addrstr(s.addr)] = s;
+    auto &previous = seen[addrstr(s.addr)];
+    if (glucose && !f.name && previous.glucose) s.name = previous.name;
+    previous = s;
     break;
   }
   case BLE_GAP_EVENT_CONNECT:
@@ -115,12 +154,28 @@ int gap(ble_gap_event *e, void *) {
       cuff.conn = e->connect.conn_handle;
     xSemaphoreGive(cuff.done);
     break;
+  case BLE_GAP_EVENT_PASSKEY_ACTION:
+    if (guide_pairing && e->passkey.conn_handle == cuff.conn) {
+      guide_action = e->passkey.params.action;
+      if (guide_action == BLE_SM_IOACT_INPUT) guide_prompt.request();
+    }
+    break;
   case BLE_GAP_EVENT_DISCONNECT:
-    if(cuff.conn==e->disconnect.conn.conn_handle)cuff.conn = BLE_HS_CONN_HANDLE_NONE;
+    if (cuff.conn == e->disconnect.conn.conn_handle) {
+      cuff.conn = BLE_HS_CONN_HANDLE_NONE;
+      if (guide_pairing) {
+        guide_disconnect = e->disconnect.reason;
+        guide_prompt.reset();
+        cuff.security_result = BLE_HS_ENOTCONN;
+        xSemaphoreGive(cuff.security_done);
+      }
+    }
     break;
   case BLE_GAP_EVENT_ENC_CHANGE:
-    cuff.security_result = e->enc_change.status;
-    xSemaphoreGive(cuff.security_done);
+    if (cuff.conn == e->enc_change.conn_handle) {
+      cuff.security_result = e->enc_change.status;
+      xSemaphoreGive(cuff.security_done);
+    }
     break;
   case BLE_GAP_EVENT_REPEAT_PAIRING:
     return BLE_GAP_REPEAT_PAIRING_IGNORE;
@@ -131,7 +186,7 @@ int gap(ble_gap_event *e, void *) {
     p.len =
         std::min((int)sizeof(p.bytes), (int)OS_MBUF_PKTLEN(e->notify_rx.om));
     os_mbuf_copydata(e->notify_rx.om, 0, p.len, p.bytes);
-    xQueueSend(cuff.notifications, &p, 0);
+    if (!xQueueSend(cuff.notifications, &p, 0)) overflow = true;
     break;
   }
   default:
@@ -173,6 +228,11 @@ int chr_cb(uint16_t, const ble_gatt_error *e, const ble_gatt_chr *c, void *) {
     cuff.auth = c->val_handle;
   if (c->uuid.u.type == BLE_UUID_TYPE_16) {
     uint16_t u = BLE_UUID16(&c->uuid.u)->value;
+    if (glucose_session) {
+      if (u == 0x2a18) cuff.rx = c->val_handle;
+      if (u == 0x2a52) cuff.auth = c->val_handle;
+      if (u == 0x2a34) cuff.tx = c->val_handle;
+    }
     if (u == 0x2a24)
       cuff.model = c->val_handle;
     if (u == 0x2a25)
@@ -189,6 +249,7 @@ int dsc_cb(uint16_t, const ble_gatt_error *e, uint16_t ch,
   }
   if (d->uuid.u.type == BLE_UUID_TYPE_16 &&
       BLE_UUID16(&d->uuid.u)->value == 0x2902) {
+    if (glucose_session && ch == cuff.tx) cuff.context_cccd = d->handle;
     if (ch == cuff.rx)
       cuff.rx_cccd = d->handle;
     if (ch == cuff.auth)
@@ -272,8 +333,87 @@ int mtu_cb(uint16_t, const ble_gatt_error *e, uint16_t, void *) {
   xSemaphoreGive(cuff.done);
   return 0;
 }
+int guide_service_cb(uint16_t, const ble_gatt_error *e,
+                     const ble_gatt_svc *svc, void *) {
+  if (e->status) {
+    cuff.result = e->status == BLE_HS_EDONE ? 0 : e->status;
+    xSemaphoreGive(cuff.done);
+  } else if (svc && svc->uuid.u.type == BLE_UUID_TYPE_16) {
+    cuff.glucose_service.observe(BLE_UUID16(&svc->uuid.u)->value,
+                                 svc->start_handle, svc->end_handle);
+  }
+  return 0;
+}
+
+bool discover_characteristics() {
+  cuff.context_cccd = 0;
+  cuff.stage="MTU exchange";
+  reset_wait();
+  if (ble_gattc_exchange_mtu(cuff.conn, mtu_cb, nullptr) || !wait())
+    return false;
+  cuff.tx = cuff.rx = cuff.auth = cuff.model = cuff.serial = cuff.rx_cccd = cuff.auth_cccd = 0;
+  cuff.declarations.clear();
+  uint16_t first = 1, last = 0xffff;
+  if (glucose_session) {
+    // Some Roche meters also expose 2A52 on a private service. Never mix
+    // its control point with the standard service's notification handles.
+    cuff.stage = "Guide primary service";
+    cuff.glucose_service = {};
+    reset_wait();
+    if (ble_gattc_disc_all_svcs(cuff.conn, guide_service_cb, nullptr) ||
+        !wait() || !cuff.glucose_service.valid()) return false;
+    first = cuff.glucose_service.first;
+    last = cuff.glucose_service.last;
+  }
+  cuff.stage="characteristic discovery";
+  reset_wait();
+  if (ble_gattc_disc_all_chrs(cuff.conn, first, last, chr_cb, nullptr) || !wait())
+    return false;
+  if (glucose_session && (!cuff.rx || !cuff.auth)) return false;
+  if (!glucose_session && (!cuff.tx || !cuff.rx || !cuff.auth)) {error("Missing FE4A characteristics TX="+std::to_string(cuff.tx)+" RX="+std::to_string(cuff.rx)+" AUTH="+std::to_string(cuff.auth));return false;}
+  cuff.stage="descriptor discovery";
+  for (uint16_t handle : std::array<uint16_t,3>{cuff.rx, cuff.auth, uint16_t(glucose_session ? cuff.tx : 0)}) {
+    if (!handle) continue;
+    uint16_t end_handle = last;
+    for (auto def : cuff.declarations)
+      if (def > handle && def < end_handle)
+        end_handle = def - 1;
+    reset_wait();
+    if (ble_gattc_disc_all_dscs(cuff.conn, handle, end_handle, dsc_cb, nullptr) ||
+        !wait())
+      return false;
+  }
+  return !glucose_session || (cuff.rx_cccd && cuff.auth_cccd);
+}
+
+bool wait_guide_auth(uint16_t handle) {
+  const auto until = esp_timer_get_time() + 30000000LL;
+  bool finished = false;
+  while (esp_timer_get_time() < until && cuff.conn == handle) {
+    if (xSemaphoreTake(cuff.security_done, pdMS_TO_TICKS(80))) {
+      finished = true;
+      break;
+    }
+    ble_sm_io io{};
+    io.action = BLE_SM_IOACT_INPUT;
+    if (guide_prompt.take(io.passkey)) {
+      if (cuff.conn != handle) return false;
+      guide_injection = ble_sm_inject_io(handle, &io);
+      io.passkey = 0;
+      if (guide_injection != 0) break;
+    }
+  }
+  if (finished && !cuff.security_result) return true;
+  error(std::string("Guide auth ") + (finished ? "failed" : "interrupted or timed out") +
+        " action=" + std::to_string(guide_action.load()) +
+        " inject=" + std::to_string(guide_injection.load()) +
+        " disconnect=" + std::to_string(guide_disconnect.load()) +
+        " status=" + std::to_string(cuff.security_result.load()));
+  return false;
+}
 bool begin(const Device &d, bool pairing) {
   if(cuff.conn!=BLE_HS_CONN_HANDLE_NONE)return false;
+  glucose_session = d.profile == guide::profile;
   {std::lock_guard<std::mutex> lock(bm);cuff.device_id=d.id;}
   std::unique_ptr<BLEInitiation> initiation(new BLEInitiation());
 #if !MYNEWT_VAL(BLE_HOST_BASED_PRIVACY)
@@ -310,48 +450,42 @@ bool begin(const Device &d, bool pairing) {
   reset_wait();
   while(xSemaphoreTake(cuff.security_done,0)) {}
   cuff.security_result=0;
+  GuideSecurity security(glucose_session && pairing);
   int connect_rc=ble_gap_connect(own, &a, 15000, nullptr, gap, nullptr);
   if(connect_rc){error("BLE connect start error="+std::to_string(connect_rc));return false;}
   if(!wait(17000)){ble_gap_conn_cancel();return false;}
-  initiation.reset();
+  if (!glucose_session) initiation.reset();
   ble_sample_signals();
+  // Discover GATT first, as on CoreBluetooth. Guide may drop the link as
+  // soon as bonding completes. No readings are requested before encryption.
+  if (glucose_session && pairing && !discover_characteristics()) {
+    error("Guide GATT discovery failed");
+    return false;
+  }
   cuff.stage="security";
   ble_gap_conn_desc descriptor{};
   if(ble_gap_conn_find(cuff.conn,&descriptor)){error("BLE connection disappeared");return false;}
   if(!descriptor.sec_state.encrypted){
     int secure=ble_gap_security_initiate(cuff.conn);
     if(secure && secure!=BLE_HS_EALREADY){error("BLE security start error="+std::to_string(secure));return false;}
-    if(!xSemaphoreTake(cuff.security_done,pdMS_TO_TICKS(20000)) || cuff.security_result){error("BLE security completion error="+std::to_string(cuff.security_result));return false;}
+    if (guide_pairing) {
+      if (!wait_guide_auth(descriptor.conn_handle)) return false;
+    } else if(!xSemaphoreTake(cuff.security_done,pdMS_TO_TICKS(glucose_session ? 30000 : 20000)) || cuff.security_result){error("BLE security completion error="+std::to_string(cuff.security_result.load()));return false;}
   }
-  if (!ble_gap_conn_find(cuff.conn, &descriptor)) {
+  if (ble_gap_conn_find(cuff.conn, &descriptor)) return false;
+  if (glucose_session && (!descriptor.sec_state.encrypted || !descriptor.sec_state.authenticated)) {
+    error("Guide requires authenticated pairing");
+    return false;
+  }
+  {
     FILE *identity = fopen(("/data/peer-" + d.id).c_str(), "wb");
     if (!identity) return false;
     bool saved = fwrite(&descriptor.peer_id_addr, sizeof(ble_addr_t), 1, identity) == 1 && fflush(identity) == 0 && fsync(fileno(identity)) == 0;
     fclose(identity);
     if (!saved) return false;
   }
-  cuff.stage="MTU exchange";
-  reset_wait();
-  if (ble_gattc_exchange_mtu(cuff.conn, mtu_cb, nullptr) || !wait())
-    return false;
-  cuff.tx = cuff.rx = cuff.auth = cuff.model = cuff.serial = cuff.rx_cccd = cuff.auth_cccd = 0;
-  cuff.declarations.clear();
-  cuff.stage="characteristic discovery";
-  reset_wait();
-  if (ble_gattc_disc_all_chrs(cuff.conn, 1, 0xffff, chr_cb, nullptr) || !wait())
-    return false;
-  if (!cuff.tx || !cuff.rx || !cuff.auth) {error("Missing FE4A characteristics TX="+std::to_string(cuff.tx)+" RX="+std::to_string(cuff.rx)+" AUTH="+std::to_string(cuff.auth));return false;}
-  cuff.stage="descriptor discovery";
-  for (uint16_t handle : {cuff.rx, cuff.auth}) {
-    uint16_t end_handle = 0xffff;
-    for (auto def : cuff.declarations)
-      if (def > handle && def < end_handle)
-        end_handle = def - 1;
-    reset_wait();
-    if (ble_gattc_disc_all_dscs(cuff.conn, handle, end_handle, dsc_cb, nullptr) ||
-        !wait())
-      return false;
-  }
+  if (glucose_session) return pairing || discover_characteristics();
+  if (!discover_characteristics()) return false;
   cuff.stage="device information";
   std::string name, sn;
   if (!read_char(cuff.model, name) || name != "HEM-7374T1") {
@@ -389,7 +523,7 @@ void end() {
   ble_sample_signals();
   if (cuff.conn != BLE_HS_CONN_HANDLE_NONE) {
     std::vector<uint8_t> r;
-    exchange(omron::frame(0x0f00, 0, 0), 0x8f00, 0, r);
+    if (!glucose_session) exchange(omron::frame(0x0f00, 0, 0), 0x8f00, 0, r);
     ble_gap_terminate(cuff.conn, BLE_ERR_REM_USER_CONN_TERM);
     for (int i = 0; i < 20 && cuff.conn != BLE_HS_CONN_HANDLE_NONE; i++)
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -549,14 +683,179 @@ bool collect(const Device &d, bool registration, bool baseline = false, bool sta
   }
   return ok;
 }
+bool guide_write(uint16_t handle, uint8_t opcode, uint8_t operand) {
+  uint8_t data[]{opcode, operand};
+  reset_wait();
+  return !ble_gattc_write_flat(cuff.conn, handle, data, sizeof(data), attr_cb,
+                               nullptr) &&
+         wait();
+}
+
+bool guide_response(guide::Batch &batch, Packet &p) {
+  int64_t deadline = esp_timer_get_time() + 15000000;
+  while (!overflow && esp_timer_get_time() < deadline) {
+    if (!xQueueReceive(cuff.notifications, &p, pdMS_TO_TICKS(100))) {
+      if (cuff.conn == BLE_HS_CONN_HANDLE_NONE)
+        break;
+      continue;
+    }
+    if (p.handle == cuff.auth)
+      return !overflow;
+    if (p.handle == cuff.rx) {
+      if (!batch.add(p.bytes, p.len))
+        return false;
+      deadline = esp_timer_get_time() + 15000000;
+    }
+  }
+  return false;
+}
+
+bool guide_subscribe(uint16_t handle, uint8_t mode) {
+  if (!handle || !guide_write(handle, mode, 0)) return false;
+  // Check the stored CCCD, not just the ATT write acknowledgement.
+  reset_wait();
+  cuff.read_value.clear();
+  if (ble_gattc_read(cuff.conn, handle, attr_cb, nullptr) || !wait()) return false;
+  if (cuff.read_value.size() != 2 || guide::le16(cuff.read_value.data()) != mode) {
+    error(std::string("Guide subscription mismatch: ") + cuff.stage);
+    return false;
+  }
+  return true;
+}
+
+bool guide_subscriptions() {
+  cuff.stage = "Guide measurement notify";
+  if (!guide_subscribe(cuff.rx_cccd, 1)) return false;
+  cuff.stage = "Guide context notify";
+  if (cuff.tx && !guide_subscribe(cuff.context_cccd, 1)) return false;
+  cuff.stage = "Guide RACP indicate";
+  return guide_subscribe(cuff.auth_cccd, 2);
+}
+
+bool fetch_guide(guide::Batch &batch) {
+  xQueueReset(cuff.notifications);
+  overflow = false;
+  vTaskDelay(pdMS_TO_TICKS(350));
+  if (!guide_subscriptions()) return false;
+  vTaskDelay(pdMS_TO_TICKS(1000));
+  Packet p{};
+  cuff.stage = "Guide count";
+  if (!guide_write(cuff.auth, 4, 1)) {
+    if (cuff.result != BLE_HS_ATT_ERR(0x81)) return false;
+    // Re-establish subscriptions once on improperly configured CCCDs.
+    cuff.stage = "Guide reset subscriptions";
+    if (!guide_write(cuff.auth_cccd, 0, 0) ||
+        (cuff.context_cccd && !guide_write(cuff.context_cccd, 0, 0)) ||
+        !guide_write(cuff.rx_cccd, 0, 0) || !guide_subscriptions()) return false;
+    vTaskDelay(pdMS_TO_TICKS(500));
+    cuff.stage = "Guide count retry";
+    if (!guide_write(cuff.auth, 4, 1)) return false;
+  }
+  if (!guide_response(batch, p) || p.len != 4 || p.bytes[0] != 5 || p.bytes[1])
+    return false;
+  size_t expected = guide::le16(p.bytes + 2);
+  if (expected == 0)
+    return batch.used == 0;
+  cuff.stage = "Guide history";
+  return batch.reserve(expected) && guide_write(cuff.auth, 1, 1) &&
+         guide_response(batch, p) && batch.complete(p.bytes, p.len, expected);
+}
+
+bool guide_stage(const Device &d, guide::Batch &batch, bool baseline) {
+  std::string path = (baseline ? "/data/staged-" : "/data/c-p-") + d.id;
+  // Mark rows already present in the last fully queued snapshot.
+  bool changed = false;
+  if (!baseline) {
+    FILE *prior = fopen(("/data/c-" + d.id).c_str(), "rb");
+    if (prior) {
+      guide::Row row;
+      while (fread(&row, sizeof(row), 1, prior) == 1)
+        for (size_t i = 0; i < batch.used; ++i)
+          if (batch.rows[i].same(row))
+            batch.rows[i].size |= 0x80;
+      fclose(prior);
+    }
+    for (size_t i = 0; i < batch.used; ++i)
+      changed |= !(batch.rows[i].size & 0x80);
+    if (!changed)
+      return true;
+  }
+  FILE *out = fopen((path + ".tmp").c_str(), "wb");
+  if (!out)
+    return false;
+  bool ok = true;
+  for (size_t i = 0; i < batch.used && ok; ++i) {
+    auto &row = batch.rows[i];
+    if (baseline) {
+      auto fp = record_fingerprint(1, {row.bytes + 1, row.bytes + 10});
+      ok = fp.size() == 64 && fprintf(out, "1:%s\n", fp.c_str()) == 67;
+    } else
+      ok = fwrite(&row, sizeof(row), 1, out) == 1;
+  }
+  ok = ok && fflush(out) == 0 && fsync(fileno(out)) == 0;
+  fclose(out);
+  return ok && rename((path + ".tmp").c_str(), path.c_str()) == 0;
+}
+
+bool guide_collect(const Device &d, bool baseline,
+                   bool include_history = false) {
+  guide::Batch batch;
+  // During initial pairing Guide can disconnect before accepting RACP.
+  // Import starts only on an active assignment, never during prepare.
+  if (!include_history && !fetch_guide(batch)) {
+    error(std::string("Incomplete ") + cuff.stage);
+    return false;
+  }
+  return guide_stage(d, batch, baseline);
+}
+
+// Move at most eight new rows per pass. A reboot can replay the pending
+// snapshot, but the durable queue and server both have idempotent keys.
+bool guide_drain(const Device &d, size_t &cursor) {
+  auto path = "/data/c-p-" + d.id;
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) {
+    cursor = 0;
+    return errno == ENOENT;
+  }
+  bool complete = false;
+  if (!fseek(f, cursor * sizeof(guide::Row), SEEK_SET)) {
+    int budget = 8;
+    while (budget > 0) {
+      guide::Row row;
+      auto n = fread(&row, 1, sizeof(row), f);
+      if (!n && feof(f) && !ferror(f)) {
+        complete = true;
+        break;
+      }
+      if (n != sizeof(row))
+        break;
+      if (!(row.size & 0x80)) {
+        if (row.size < 10 || row.size > 17 ||
+            !enqueue(d, 1, {row.bytes, row.bytes + row.size}))
+          break;
+        --budget;
+      }
+      ++cursor;
+    }
+  }
+  fclose(f);
+  if (!complete || rename(path.c_str(), ("/data/c-" + d.id).c_str()))
+    return false;
+  cursor = 0;
+  return true;
+}
+
 void host(void *) {
   nimble_port_run();
   nimble_port_freertos_deinit();
 }
+std::map<std::string, size_t> cursors; // Protected by radio_mutex.
 void worker(void *) {
   std::map<std::string, int64_t> next;
   std::map<std::string, std::string> signatures;
   std::map<std::string, int> failures;
+
   while (!ready)
     vTaskDelay(pdMS_TO_TICKS(100));
   scan();
@@ -589,12 +888,21 @@ void worker(void *) {
       }
       if (explicit_job && d.id != job.device)
         continue;
+      const bool glucose=d.profile==guide::profile;
+      if (glucose) {
+        std::unique_lock<std::mutex> lock(radio_mutex);
+        if (upgrading || lifecycle_busy || !collection_enabled()) break;
+        if (!d.enabled || !guide_drain(d,cursors[d.id])) {
+          if (explicit_job) event(job.id,job.type,"failed","{}","Guide disabled or pending upload");
+          continue;
+        }
+      }
       Seen obs;
       bool found = false;
       {
         std::lock_guard<std::mutex> l(bm);
         for (auto &p : seen)
-          if (strcasecmp(p.first.c_str(), d.address.c_str()) == 0) {
+          if (strcasecmp(p.first.c_str(), d.address.c_str()) == 0 && p.second.glucose==glucose && (!glucose || p.second.addr.type==d.address_type)) {
             obs = p.second;
             found = true;
             break;
@@ -609,17 +917,17 @@ void worker(void *) {
           continue;
         // The cuff can retain the same unread flag across successive measurements.
         // Recheck continuous advertisements every 30s, not only on byte changes.
-        if (signatures[d.id] == obs.signature &&
+        if (!glucose && signatures[d.id] == obs.signature &&
             esp_timer_get_time() < next[d.id] + 15000000)
           continue;
       }
       if (explicit_job)
         event(job.id, job.type, "running");
+      std::unique_lock<std::mutex> radio_lock(radio_mutex);
+      if(upgrading || lifecycle_busy || !collection_enabled())break;
       if (explicit_job && std::string(job.type) == "backfill" && !remove_file("/data/c-" + d.id)) {
         event(job.id,job.type,"failed","{}","Cannot remove collection checkpoint");continue;
       }
-      std::unique_lock<std::mutex> radio_lock(radio_mutex);
-      if(upgrading || lifecycle_busy || !collection_enabled())break;
       ble_busy = true;
       bool registering=explicit_job && std::string(job.type)=="pair";
       if(registering && !remove_file("/data/registered-"+d.id)) {
@@ -627,7 +935,7 @@ void worker(void *) {
       }
       bool ok = begin(d, explicit_job && std::string(job.type) == "pair");
       if (ok)
-        ok = collect(d, registering, registering && lifecycle_bound());
+        ok = glucose ? guide_collect(d,false) : collect(d, registering, registering && lifecycle_bound());
       end();
       ble_busy = false;
       if(ok&&registering){
@@ -655,6 +963,23 @@ void worker(void *) {
   }
 }
 } // namespace
+bool guide_drain_all() {
+  bool done=true;
+  for (const auto &d : devices())
+    if (d.profile==guide::profile && !guide_drain(d,cursors[d.id])) done=false;
+  return done;
+}
+int guide_pin(const std::string &code) { return guide_prompt.submit(code); }
+std::string guide_state() {
+  auto j = cJSON_CreateObject();
+  cJSON_AddStringToObject(j, "state", guide_prompt.state());
+  cJSON_AddNumberToObject(j, "action", guide_action.load());
+  cJSON_AddNumberToObject(j, "injection", guide_injection.load());
+  cJSON_AddNumberToObject(j, "disconnect", guide_disconnect.load());
+  auto data = js(j);
+  cJSON_Delete(j);
+  return data;
+}
 bool ble_connected(const std::string &id){std::lock_guard<std::mutex> lock(bm);return cuff.device_id==id&&cuff.conn!=BLE_HS_CONN_HANDLE_NONE;}
 void ble_sample_signals(){
   auto assigned=devices();std::string connected_id;uint16_t handle;
@@ -686,6 +1011,7 @@ std::string ble_scan_json() {
     if (esp_timer_get_time() - p.second.when > 60000000)
       continue;
     auto d = cJSON_CreateObject();
+    if (p.second.glucose) cJSON_AddStringToObject(d,"profile",guide::profile);
     cJSON_AddStringToObject(d, "address", p.first.c_str());
     cJSON_AddNumberToObject(d, "address_type", p.second.addr.type);
     cJSON_AddStringToObject(d, "name", p.second.name.c_str());
@@ -733,6 +1059,10 @@ void ble_start() {
     ble_hs_util_ensure_addr(0);
     ready = true;
   };
+  // The meter reads the central's GAP Device Name to label paired devices.
+  ble_svc_gap_init();
+  ble_svc_gatt_init();
+  ESP_ERROR_CHECK(ble_svc_gap_device_name_set("Eir"));
   ble_att_set_preferred_mtu(247);
   ble_hs_cfg.sm_bonding = 1;
   ble_hs_cfg.sm_sc = 1;
@@ -749,7 +1079,7 @@ void ble_start() {
 }
 
 // Called with lifecycle_busy set and the background worker quiescent.
-bool ble_lifecycle(const std::string &type, const std::string &device) {
+bool ble_lifecycle(const std::string &type, const std::string &device, bool import_history) {
   while (!ready) vTaskDelay(pdMS_TO_TICKS(100));
   ble_gap_disc_cancel();
   auto assigned = devices();
@@ -780,8 +1110,11 @@ bool ble_lifecycle(const std::string &type, const std::string &device) {
     matched = true;
     if(d.profile==afu::profile){if(!afu_lifecycle(d,type))return false;continue;}
     if (type == "device_bind" || type == "prepare_data_reset") {
+      if (d.profile==guide::profile && type=="device_bind" && file_exists("/data/c-p-"+d.id)) return false;
       bool ok = begin(d, type == "device_bind");
-      if (ok) ok = collect(d, type == "device_bind", true, true);
+      if (ok) ok = d.profile==guide::profile
+          ? guide_collect(d,true,type=="device_bind" && import_history)
+          : collect(d, type == "device_bind", true, true);
       end();
       if (!ok) return false;
       if (type == "device_bind") {
@@ -808,8 +1141,9 @@ bool ble_lifecycle(const std::string &type, const std::string &device) {
         }
       }
       if (ble_store_util_delete_peer(&peer) != 0) return false;
-      for (auto prefix : {"peer-", "c-", "registered-", "baseline-", "staged-"})
+      for (auto prefix : {"peer-", "c-", "c-p-", "registered-", "baseline-", "staged-"})
         if(!remove_file("/data/" + std::string(prefix) + d.id))return false;
+      if(d.profile==guide::profile && !remove_file("/data/c-p-"+d.id+".tmp"))return false;
     }
   }
   return matched;

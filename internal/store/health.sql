@@ -32,8 +32,17 @@ ALTER TABLE manual_observations ADD COLUMN IF NOT EXISTS meal text
 CREATE INDEX IF NOT EXISTS manual_observations_member ON manual_observations(member_id,kind,measured_at DESC);
 -- A durable outbox lets file deletion follow a successful database transaction.
 CREATE TABLE IF NOT EXISTS document_garbage(id uuid PRIMARY KEY,created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE measurements ADD COLUMN IF NOT EXISTS glucose_mmol numeric(4,1) CHECK (glucose_mmol IS NULL OR (kind='blood_glucose' AND glucose_mmol BETWEEN 0.1 AND 100));
+ALTER TABLE measurements ADD COLUMN IF NOT EXISTS glucose_corrected_value numeric
+ CHECK (glucose_corrected_value IS NULL OR (kind='blood_glucose' AND glucose_corrected_value BETWEEN 0.1 AND 100));
+ALTER TABLE measurements ADD COLUMN IF NOT EXISTS glucose_timing text
+ CHECK (glucose_timing IS NULL OR (kind='blood_glucose' AND glucose_timing IN ('fasting','after_1h','after_2h','after_3h')));
+ALTER TABLE measurements ADD COLUMN IF NOT EXISTS meal text
+ CHECK (meal IS NULL OR (glucose_timing IS NOT NULL AND glucose_timing <> 'fasting' AND meal IN ('breakfast','lunch','dinner')));
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS import_history boolean NOT NULL DEFAULT false;
 CREATE OR REPLACE VIEW health_observations AS
  SELECT id::text AS id,id AS source_record_id,member_id,kind,value,value_secondary,unit,measured_at,'manual'::text AS source,false AS estimated,false AS age_approximate,notes,glucose_timing,meal FROM manual_observations
+ UNION ALL SELECT id::text||':blood_glucose',id,member_id,'blood_glucose',coalesce(glucose_corrected_value,glucose_mmol),NULL::numeric,'mmol/L',coalesce(glucose_corrected_at,measured_at),'device',false,false,notes,glucose_timing,meal FROM measurements WHERE kind='blood_glucose' AND glucose_mmol IS NOT NULL AND glucose_deleted_at IS NULL
  UNION ALL SELECT id::text||':blood_pressure',id,member_id,'blood_pressure',systolic::numeric,diastolic::numeric,'mmHg',measured_at,'device',false,false,notes,NULL,NULL FROM measurement_details WHERE kind='blood_pressure'
  UNION ALL SELECT id::text||':heart_rate',id,member_id,'heart_rate',pulse::numeric,NULL::numeric,'bpm',measured_at,'device',false,false,notes,NULL,NULL FROM measurement_details WHERE kind='blood_pressure'
  UNION ALL SELECT id::text||':weight',id,member_id,'weight',weight_kg,NULL::numeric,'kg',measured_at,'device',false,false,notes,NULL,NULL FROM measurement_details WHERE kind='body_composition' AND weight_valid
@@ -42,3 +51,4 @@ CREATE OR REPLACE VIEW health_observations AS
  UNION ALL SELECT w.id::text||':bmi',w.id,w.member_id,'bmi',round(w.value / power(w.height_snapshot/100,2),2),NULL::numeric,'kg/m²',w.measured_at,'manual',true,false,w.notes,NULL,NULL FROM manual_observations w WHERE w.kind='weight' AND w.height_snapshot>0;
 INSERT INTO schema_versions(version) VALUES(4) ON CONFLICT DO NOTHING;
 INSERT INTO schema_versions(version) VALUES(7) ON CONFLICT DO NOTHING;
+INSERT INTO schema_versions(version) VALUES(9) ON CONFLICT DO NOTHING;

@@ -9,6 +9,10 @@ const choiceClass =
   "flex min-h-10 cursor-pointer items-center justify-center rounded-lg border text-sm font-medium has-checked:border-primary has-checked:bg-primary/10 has-checked:text-primary has-focus-visible:ring-2 has-focus-visible:ring-ring";
 
 export function GlucoseFields({ record }: { record: Row | null }) {
+  const device = record?.source === "device";
+  const choices = device
+    ? [{ id: "", name: "未标注" }, ...glucoseTimings]
+    : glucoseTimings;
   const [timing, setTiming] = useState(record?.glucose_timing ?? "");
   const [invalid, setInvalid] = useState(false);
   const [meal, setMeal] = useState(record?.meal ?? "");
@@ -16,8 +20,8 @@ export function GlucoseFields({ record }: { record: Row | null }) {
     <div className="col-span-full space-y-4">
       <fieldset>
         <legend className="mb-2 text-sm font-medium">测量时段</legend>
-        <div className="grid grid-cols-4 gap-1.5">
-          {glucoseTimings.map((t) => (
+        <div className={`grid gap-1.5 ${device ? "grid-cols-5" : "grid-cols-4"}`}>
+          {choices.map((t) => (
             <label className={choiceClass} key={t.id}>
               <input
                 type="radio"
@@ -34,7 +38,7 @@ export function GlucoseFields({ record }: { record: Row | null }) {
                 onChange={() => {
                   setInvalid(false);
                   setTiming(t.id);
-                  if (t.id === "fasting") setMeal("");
+                  if (!t.id || t.id === "fasting") setMeal("");
                 }}
               />
               {t.name}

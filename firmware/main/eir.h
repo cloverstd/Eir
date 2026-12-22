@@ -31,7 +31,10 @@ std::string ble_scan_json();
 extern std::atomic<bool> lifecycle_busy;
 bool collection_enabled();
 bool lifecycle_bound();
-bool ble_lifecycle(const std::string &type, const std::string &device);
+bool guide_drain_all();
+std::string guide_state();
+int guide_pin(const std::string &code);
+bool ble_lifecycle(const std::string &type, const std::string &device, bool import_history);
 std::string record_fingerprint(int user, const std::vector<uint8_t> &raw);
 
 extern std::mutex radio_mutex;

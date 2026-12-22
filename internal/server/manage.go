@@ -2,6 +2,7 @@ package server
 
 import (
 	"eir/internal/afu"
+	"eir/internal/guide"
 	"eir/internal/omron"
 	"eir/internal/store"
 	"encoding/json"
@@ -37,21 +38,24 @@ func (s *Server) collector(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name        string `json:"name"`
-		CollectorID string `json:"collector_id"`
-		Address     string `json:"address"`
-		AddressType int    `json:"address_type"`
-		Model       string `json:"model"`
-		Profile     string `json:"profile"`
-		Timezone    string `json:"timezone"`
-		HardwareID  string `json:"hardware_id"`
-		ADCIndex    int    `json:"adc_index"`
+		Name          string `json:"name"`
+		CollectorID   string `json:"collector_id"`
+		Address       string `json:"address"`
+		AddressType   int    `json:"address_type"`
+		Model         string `json:"model"`
+		Profile       string `json:"profile"`
+		Timezone      string `json:"timezone"`
+		HardwareID    string `json:"hardware_id"`
+		ImportHistory bool   `json:"import_history"`
+		ADCIndex      int    `json:"adc_index"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Model == "" {
-		if in.Profile == afu.Profile {
+		if in.Profile == guide.Profile {
+			in.Model = guide.Model
+		} else if in.Profile == afu.Profile {
 			in.Model = "AFU-WL-TZ-A1"
 		} else {
 			in.Model = "HEM-7374T1"
@@ -75,7 +79,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 || !validAddress || !((in.Model == "HEM-7374T1" && in.Profile == omron.Profile) || (in.Model == "AFU-WL-TZ-A1" && in.Profile == afu.Profile)) || (in.ADCIndex != 0 && in.ADCIndex != 1) || (in.AddressType != 0 && in.AddressType != 1) {
+	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 || !validAddress || (in.ImportHistory && in.Profile != guide.Profile) || !((in.Model == guide.Model && in.Profile == guide.Profile) || (in.Model == "HEM-7374T1" && in.Profile == omron.Profile) || (in.Model == "AFU-WL-TZ-A1" && in.Profile == afu.Profile)) || (in.ADCIndex != 0 && in.ADCIndex != 1) || (in.AddressType != 0 && in.AddressType != 1) {
 		bad(w, "请指定名称、BLE MAC 地址、地址类型和受支持型号")
 		return
 	}
@@ -102,6 +106,12 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
+	if in.CollectorID != "" && in.Profile == guide.Profile {
+		if e = store.CheckGuide(ctx, tx, in.CollectorID); e != nil {
+			bad(w, e.Error())
+			return
+		}
+	}
 	if in.CollectorID != "" && in.Profile == afu.Profile {
 		if e = store.CheckScaleCapacity(ctx, tx, in.CollectorID, ""); e != nil {
 			bad(w, e.Error())
@@ -109,7 +119,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id := ID()
-	if _, e = tx.Exec(ctx, "INSERT INTO devices(id,name,collector_id,address,address_type,model,profile,timezone,lifecycle_state,hardware_id,adc_index) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8,'unbound',$9,$10)", id, in.Name, in.CollectorID, strings.ToUpper(in.Address), in.AddressType, in.Model, in.Profile, in.Timezone, strings.ToUpper(in.HardwareID), in.ADCIndex); e != nil {
+	if _, e = tx.Exec(ctx, "INSERT INTO devices(id,name,collector_id,address,address_type,model,profile,timezone,lifecycle_state,hardware_id,adc_index,import_history) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8,'unbound',$9,$10,$11)", id, in.Name, in.CollectorID, strings.ToUpper(in.Address), in.AddressType, in.Model, in.Profile, in.Timezone, strings.ToUpper(in.HardwareID), in.ADCIndex, in.ImportHistory); e != nil {
 		fail(w, e)
 		return
 	}
@@ -155,8 +165,8 @@ func (s *Server) binding(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if (profile == afu.Profile && in.UserSlot != 0) || (profile != afu.Profile && in.UserSlot == 0) {
-		bad(w, "体脂秤绑定整台设备，血压计选择用户 1 或 2")
+	if (profile == guide.Profile && in.UserSlot != 1) || (profile == afu.Profile && in.UserSlot != 0) || (profile != afu.Profile && in.UserSlot == 0) {
+		bad(w, "血糖仪使用档位 1，体脂秤绑定整台设备，血压计选择用户 1 或 2")
 		return
 	}
 	now := time.Now()
@@ -203,7 +213,7 @@ func (s *Server) binding(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if _, e = tx.Exec(ctx, `WITH changed AS (SELECT id,to_jsonb(m) AS previous FROM measurements m WHERE device_id=$1 AND user_slot=$2 AND measured_at>=$3 AND NOT manual_assignment AND member_id IS DISTINCT FROM $4::uuid), upd AS (UPDATE measurements m SET member_id=$4 FROM changed c WHERE m.id=c.id RETURNING m.id,to_jsonb(m) AS current,c.previous) INSERT INTO measurement_audit(measurement_id,previous,current) SELECT id,previous,current FROM upd`, in.DeviceID, in.UserSlot, from, in.MemberID); e != nil {
+	if _, e = tx.Exec(ctx, `WITH changed AS (SELECT id,to_jsonb(m) AS previous FROM measurements m WHERE device_id=$1 AND user_slot=$2 AND measured_at>=$3 AND glucose_deleted_at IS NULL AND NOT manual_assignment AND member_id IS DISTINCT FROM $4::uuid), upd AS (UPDATE measurements m SET member_id=$4 FROM changed c WHERE m.id=c.id RETURNING m.id,to_jsonb(m) AS current,c.previous) INSERT INTO measurement_audit(measurement_id,previous,current) SELECT id,previous,current FROM upd`, in.DeviceID, in.UserSlot, from, in.MemberID); e != nil {
 		fail(w, e)
 		return
 	}

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Eir ESP32 local placement diagnostics",
-    "version": "0.3.14",
+    "version": "0.3.19",
     "description": "Device-local HTTP only. No new Eir API or MQTT messages. Responses use Cache-Control: no-store. All diagnostic data is RAM-only; no authentication beyond the existing local-device access boundary and same-origin POST guard."
   },
   "servers": [
@@ -17,6 +17,46 @@
     }
   ],
   "paths": {
+    "/guide-pin": {
+      "get": {
+        "summary": "Local Guide pairing progress without passkey material",
+        "responses": {
+          "200": {
+            "description": "Current state and last SMP result codes. A value of -1 denotes no event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {"type": "string", "enum": ["idle", "connecting", "enter_code", "queued", "authenticating"]},
+                    "action": {"type": "integer"},
+                    "injection": {"type": "integer"},
+                    "disconnect": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Submit the six digits shown by the Guide during a pending authenticated pairing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": { "type": "string", "pattern": "^[0-9]{6}$", "writeOnly": true }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Accepted for this pairing session. Check the meter for the result." },
+          "400": { "description": "Invalid passkey format" },
+          "409": { "description": "No pending pairing or code already submitted" },
+          "403": { "description": "Cross-origin request" }
+        }
+      }
+    },
     "/radio": {
       "get": {
         "summary": "Open the embedded placement test page",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"eir/internal/afu"
+	"eir/internal/guide"
 	"eir/internal/omron"
 	"encoding/hex"
 	"encoding/json"
@@ -124,7 +125,10 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 	if decodeErr != nil {
 		return reject("invalid JSON envelope or message_id")
 	}
-	if (in.Version != 1 && in.Version != 2) || in.CollectorID != collector || !UUIDPattern.MatchString(in.DeviceID) || (in.Profile != omron.Profile && in.Profile != afu.Profile) || (in.Profile == omron.Profile && in.UserSlot != 1 && in.UserSlot != 2) || (in.Profile == afu.Profile && (in.UserSlot != 0 || in.Version != 2)) {
+	validProfile := (in.Profile == omron.Profile && (in.UserSlot == 1 || in.UserSlot == 2)) ||
+		(in.Profile == afu.Profile && in.Version == 2 && in.UserSlot == 0) ||
+		(in.Profile == guide.Profile && in.Version == 2 && in.UserSlot == 1)
+	if (in.Version != 1 && in.Version != 2) || in.CollectorID != collector || !UUIDPattern.MatchString(in.DeviceID) || !validProfile {
 		return reject("unsupported envelope, profile, device ID, collector or user slot")
 	}
 	in.DeviceID = strings.ToLower(in.DeviceID)
@@ -149,9 +153,20 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 		return s.ingestBody(ctx, tx, collector, in, hash, ack, reject)
 	}
 	raw, decodeRawErr := hex.DecodeString(in.RawHex)
+	var glucose *float64
+	var reading guide.Reading
+	if profile == guide.Profile {
+		if decodeRawErr != nil || len(raw) < 13 || len(raw) > 17 {
+			return reject("invalid Guide payload")
+		}
+	}
 	if decodeRawErr == nil {
+		identity := raw
+		if profile == guide.Profile {
+			identity = raw[1:10]
+		}
 		var baseline bool
-		e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM device_baselines WHERE device_id=$1 AND user_slot=$2 AND record_hash=$3)", in.DeviceID, in.UserSlot, fmt.Sprintf("%x", sha256.Sum256(raw))).Scan(&baseline)
+		e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM device_baselines WHERE device_id=$1 AND user_slot=$2 AND record_hash=$3)", in.DeviceID, in.UserSlot, fmt.Sprintf("%x", sha256.Sum256(identity))).Scan(&baseline)
 		if e != nil {
 			return ack, e
 		}
@@ -165,23 +180,45 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 	if e != nil {
 		return reject("invalid device timezone")
 	}
-	record, e := omron.Parse(in.RawHex, loc)
-	if e != nil {
-		return reject(e.Error())
+	var measured *time.Time
+	var sequence int
+	var deviceTime, fingerprint, parser, kind string
+	var flags uint32
+	var record omron.Record
+	if profile == guide.Profile {
+		reading, e = guide.Parse(raw, loc)
+		if e != nil {
+			return reject(e.Error())
+		}
+		measured = &reading.Time
+		sequence = int(reading.Sequence)
+		glucose = &reading.MMol
+		deviceTime = reading.Time.Format(time.DateTime)
+		flags = uint32(raw[0])
+		kind, parser = "blood_glucose", guide.ParserVersion
+		fingerprint = fmt.Sprintf("%x", sha256.Sum256(append([]byte("guide/"+in.DeviceID+"/"), raw[1:10]...)))
+	} else {
+		record, e = omron.Parse(in.RawHex, loc)
+		if e != nil {
+			return reject(e.Error())
+		}
+		measured, sequence, deviceTime, flags = record.Time, record.Sequence, record.DeviceTime, record.Flags
+		kind, parser = "blood_pressure", omron.ParserVersion
+		fingerprint = omron.Fingerprint(in.DeviceID, in.UserSlot, record)
 	}
 	// Serialize binding changes and delayed ingestion for this device slot.
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", fmt.Sprintf("binding/%s/%d", in.DeviceID, in.UserSlot)); e != nil {
 		return ack, e
 	}
 	var member *string
-	if record.Time != nil {
-		e = tx.QueryRow(ctx, "SELECT member_id::text FROM bindings WHERE device_id=$1 AND user_slot=$2 AND effective_from<=$3 AND (effective_to IS NULL OR effective_to>$3)", in.DeviceID, in.UserSlot, record.Time).Scan(&member)
+	if measured != nil {
+		e = tx.QueryRow(ctx, "SELECT member_id::text FROM bindings WHERE device_id=$1 AND user_slot=$2 AND effective_from<=$3 AND (effective_to IS NULL OR effective_to>$3)", in.DeviceID, in.UserSlot, measured).Scan(&member)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return ack, e
 		}
 	}
-	fingerprint := omron.Fingerprint(in.DeviceID, in.UserSlot, record)
-	e = tx.QueryRow(ctx, `INSERT INTO measurements(fingerprint,device_id,collector_id,user_slot,record_sequence,device_time,measured_at,timezone,member_id,raw_data,parser_version,raw_flags,source_collector_id,source_device_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$3,(SELECT name FROM devices WHERE id=$2)) ON CONFLICT(fingerprint) DO NOTHING RETURNING id::text`, fingerprint, in.DeviceID, collector, in.UserSlot, record.Sequence, record.DeviceTime, record.Time, zone, member, record.Raw, omron.ParserVersion, int64(record.Flags)).Scan(&measurementID)
+
+	e = tx.QueryRow(ctx, `INSERT INTO measurements(fingerprint,device_id,collector_id,user_slot,record_sequence,device_time,measured_at,timezone,member_id,raw_data,parser_version,raw_flags,source_collector_id,source_device_name,kind,glucose_mmol) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$3,(SELECT name FROM devices WHERE id=$2),$13,$14) ON CONFLICT(fingerprint) DO NOTHING RETURNING id::text`, fingerprint, in.DeviceID, collector, in.UserSlot, sequence, deviceTime, measured, zone, member, raw, parser, int64(flags), kind, glucose).Scan(&measurementID)
 	fresh := e == nil
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = tx.QueryRow(ctx, "SELECT id::text FROM measurements WHERE fingerprint=$1", fingerprint).Scan(&measurementID)
@@ -189,13 +226,15 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 	if e != nil {
 		return ack, e
 	}
-	if _, e = tx.Exec(ctx, "INSERT INTO blood_pressure(measurement_id,systolic,diastolic,pulse) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", measurementID, record.Systolic, record.Diastolic, record.Pulse); e != nil {
-		return ack, e
+	if profile == omron.Profile {
+		if _, e = tx.Exec(ctx, "INSERT INTO blood_pressure(measurement_id,systolic,diastolic,pulse) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", measurementID, record.Systolic, record.Diastolic, record.Pulse); e != nil {
+			return ack, e
+		}
 	}
 	if _, e = tx.Exec(ctx, "INSERT INTO receipts(collector_id,message_id,payload_hash,status,measurement_id,binding_id,data_epoch) VALUES($1,$2,$3,'stored',$4,$5,$6)", collector, in.MessageID, hash, measurementID, in.BindingID, in.DataEpoch); e != nil {
 		return ack, e
 	}
-	if fresh && s.PushEnabled {
+	if fresh && profile == omron.Profile && s.PushEnabled {
 		if e = enqueuePush(ctx, tx, *measurementID); e != nil {
 			return ack, e
 		}

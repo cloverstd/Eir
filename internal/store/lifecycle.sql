@@ -23,4 +23,11 @@ CREATE TABLE IF NOT EXISTS operations(id uuid PRIMARY KEY DEFAULT gen_random_uui
 CREATE TABLE IF NOT EXISTS operation_targets(operation_id uuid NOT NULL REFERENCES operations(id) ON DELETE CASCADE,collector_id text NOT NULL,binding_id uuid NOT NULL,data_epoch uuid NOT NULL,status text NOT NULL DEFAULT 'pending',payload jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(operation_id,collector_id));
 CREATE TABLE IF NOT EXISTS operation_previews(token uuid PRIMARY KEY DEFAULT gen_random_uuid(),type text NOT NULL,collector_id text,scope text NOT NULL DEFAULT '',data_epoch uuid NOT NULL,revision bigint NOT NULL,counts jsonb NOT NULL,expires_at timestamptz NOT NULL DEFAULT now()+interval '5 minutes');
 CREATE TABLE IF NOT EXISTS baseline_chunks(operation_id uuid NOT NULL REFERENCES operations(id) ON DELETE CASCADE,collector_id text NOT NULL,device_id uuid NOT NULL,chunk_index integer NOT NULL CHECK(chunk_index>=0),total_chunks integer NOT NULL CHECK(total_chunks>0 AND total_chunks<=16),records jsonb NOT NULL,PRIMARY KEY(operation_id,collector_id,device_id,chunk_index));
+-- 720 Guide records in chunks of 32.
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='baseline_chunks'::regclass AND conname='baseline_chunks_guide_limit') THEN
+ ALTER TABLE baseline_chunks DROP CONSTRAINT IF EXISTS baseline_chunks_total_chunks_check;
+ ALTER TABLE baseline_chunks ADD CONSTRAINT baseline_chunks_guide_limit CHECK(total_chunks BETWEEN 1 AND 23);
+ END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS device_baselines(device_id uuid NOT NULL REFERENCES devices(id) ON DELETE CASCADE,user_slot integer NOT NULL CHECK(user_slot IN(1,2)),record_hash text NOT NULL CHECK(length(record_hash)=64),PRIMARY KEY(device_id,user_slot,record_hash));

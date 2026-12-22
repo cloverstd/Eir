@@ -38,7 +38,7 @@ func (s *Server) offlineSnapshot(w http.ResponseWriter, r *http.Request) {
 	for name, query := range map[string]string{
 		"signals/latest": `SELECT t.*,coalesce(c.status->'online'='true'::jsonb,false) AND c.last_seen>now()-interval '90 seconds' AS online,t.boot_id=coalesce(c.status->>'boot_id','') AND t.sampled_at>now()-interval '15 seconds' AS fresh FROM signal_samples t JOIN collectors c ON c.id=t.collector_id CROSS JOIN system_state sys LEFT JOIN devices d ON d.id=t.device_id WHERE t.binding_id=c.binding_id AND t.data_epoch=sys.data_epoch AND (t.device_id IS NULL OR (d.collector_id=c.id AND d.lifecycle_state='active')) AND EXISTS(SELECT 1 FROM signal_latest l WHERE l.sample_id=t.id) ORDER BY t.collector_id,t.link_key`,
 
-		"devices":               "SELECT d.*,(SELECT max(measured_at) FROM measurements WHERE device_id=d.id) AS last_measured_at FROM devices d ORDER BY created_at",
+		"devices":               "SELECT d.*,(SELECT max(measured_at) FROM measurement_details WHERE device_id=d.id) AS last_measured_at FROM devices d ORDER BY created_at",
 		"collectors":            "SELECT *,protocol_version>=2 AS supports_lifecycle,coalesce(status->'online'='true'::jsonb,false) AND last_seen>now()-interval '90 seconds' AS online FROM collectors ORDER BY id",
 		"bindings":              "SELECT b.*,m.name AS member_name FROM bindings b JOIN members m ON m.id=b.member_id ORDER BY effective_from DESC",
 		"collectors/discovered": "SELECT * FROM collector_candidates ORDER BY last_seen DESC",

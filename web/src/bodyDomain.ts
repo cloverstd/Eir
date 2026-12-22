@@ -1,3 +1,4 @@
+export const guideProfile = "roche-accu-chek-guide";
 export const scaleProfile = "afu-wl-tz-a1";
 export function scaleNumber(device: Record<string, any>): string {
   return device.profile === scaleProfile && device.scale_number != null

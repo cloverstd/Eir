@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"eir/internal/afu"
+	"eir/internal/guide"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +63,7 @@ func (s *Store) StartOperation(ctx context.Context, kind, collector, device, sco
 	} else {
 		ids = []string{collector}
 	}
+	importHistory := false
 	bindings := map[string]string{}
 	for _, c := range ids {
 		var binding string
@@ -97,6 +99,14 @@ func (s *Store) StartOperation(ctx context.Context, kind, collector, device, sco
 			var profile string
 			if e = tx.QueryRow(ctx, "SELECT profile FROM devices WHERE id=$1", device).Scan(&profile); e != nil {
 				return "", e
+			}
+			if profile == guide.Profile {
+				if e = CheckGuide(ctx, tx, collector); e != nil {
+					return "", e
+				}
+				if e = tx.QueryRow(ctx, "SELECT import_history FROM devices WHERE id=$1", device).Scan(&importHistory); e != nil {
+					return "", e
+				}
 			}
 			if profile == afu.Profile {
 				if e = CheckScaleCapacity(ctx, tx, collector, device); e != nil {
@@ -146,6 +156,9 @@ func (s *Store) StartOperation(ctx context.Context, kind, collector, device, sco
 		payload := map[string]any{"id": id, "type": commandType, "phase": phase, "instance_id": instance, "binding_id": bindings[c], "data_epoch": epoch}
 		if device != "" {
 			payload["device_id"] = device
+			if importHistory {
+				payload["import_history"] = true
+			}
 		}
 		if kind == "system_reset" {
 			rows, e := tx.Query(ctx, "SELECT id::text FROM devices WHERE collector_id=$1", c)
@@ -313,7 +326,7 @@ func (s *Store) HandleLifecycleEvent(ctx context.Context, collector string, data
 				Hash string `json:"hash"`
 			} `json:"records"`
 		}
-		if phase != "prepare" || json.Unmarshal(ev.Data, &chunk) != nil || !UUIDPattern.MatchString(chunk.DeviceID) || chunk.Total < 1 || chunk.Total > 16 || chunk.Index < 0 || chunk.Index >= chunk.Total || chunk.Records == nil || len(chunk.Records) > 32 {
+		if phase != "prepare" || json.Unmarshal(ev.Data, &chunk) != nil || !UUIDPattern.MatchString(chunk.DeviceID) || chunk.Total < 1 || chunk.Total > 23 || chunk.Index < 0 || chunk.Index >= chunk.Total || chunk.Records == nil || len(chunk.Records) > 32 {
 			return nil, nil
 		}
 		var owner bool
@@ -435,7 +448,7 @@ func (s *Store) HandleLifecycleEvent(ctx context.Context, collector string, data
 		}
 		switch kind {
 		case "device_bind":
-			if _, e = tx.Exec(ctx, "UPDATE devices SET lifecycle_state='active' WHERE id=$1", device); e != nil {
+			if _, e = tx.Exec(ctx, "UPDATE devices SET lifecycle_state='active',import_history=false WHERE id=$1", device); e != nil {
 				return nil, e
 			}
 		case "device_unbind":
@@ -493,4 +506,15 @@ func (s *Store) PendingLifecycle(ctx context.Context) ([]struct {
 		}{id, p})
 	}
 	return out, rows.Err()
+}
+
+func CheckGuide(ctx context.Context, tx pgx.Tx, collector string) error {
+	var supported bool
+	if err := tx.QueryRow(ctx, "SELECT coalesce(status->'capabilities'->'profiles','[]'::jsonb) ? $2 FROM collectors WHERE id=$1", collector, guide.Profile).Scan(&supported); err != nil {
+		return err
+	}
+	if !supported {
+		return errors.New("请先升级采集端固件以支持罗氏智航")
+	}
+	return nil
 }

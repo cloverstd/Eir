@@ -89,6 +89,8 @@ func (s *Server) healthRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/members/{member}/observations", s.saveObservation)
 	m.HandleFunc("PUT /api/v1/members/{member}/observations/{id}", s.saveObservation)
 	m.HandleFunc("DELETE /api/v1/members/{member}/observations/{id}", s.deleteHealth)
+	m.HandleFunc("PUT /api/v1/members/{member}/device-glucose/{id}", s.changeDeviceGlucose)
+	m.HandleFunc("DELETE /api/v1/members/{member}/device-glucose/{id}", s.changeDeviceGlucose)
 	s.documentRoutes(m)
 }
 func (s *Server) member(w http.ResponseWriter, r *http.Request) {
@@ -269,46 +271,58 @@ func (s *Server) saveHistory(w http.ResponseWriter, r *http.Request) {
 	s.Changed()
 	s.one(w, r, "SELECT * FROM health_history WHERE id=$1", id)
 }
+
+type observationInput struct {
+	Kind          string    `json:"kind"`
+	Value         *float64  `json:"value"`
+	Secondary     *float64  `json:"value_secondary"`
+	GlucoseTiming *string   `json:"glucose_timing"`
+	Meal          *string   `json:"meal"`
+	MeasuredAt    time.Time `json:"measured_at"`
+	Notes         string    `json:"notes"`
+	Unit          *string   `json:"unit"`
+}
+
+func readObservation(w http.ResponseWriter, r *http.Request) (*observationInput, bool) {
+	var in observationInput
+	if !decode(w, r, &in) {
+		return nil, false
+	}
+	if in.Value == nil {
+		bad(w, "请填写指标数值")
+		return nil, false
+	}
+	if e := health.ValidateMetric(in.Kind, *in.Value, in.Secondary); e != nil {
+		bad(w, e.Error())
+		return nil, false
+	}
+	if e := health.ValidateGlucose(in.Kind, in.GlucoseTiming, in.Meal); e != nil {
+		bad(w, e.Error())
+		return nil, false
+	}
+	if in.MeasuredAt.Year() < 1900 || in.MeasuredAt.After(time.Now().Add(5*time.Minute)) || len(in.Notes) > 4000 {
+		bad(w, "无效测量时间或备注")
+		return nil, false
+	}
+	metric, _ := health.MetricFor(in.Kind)
+	if in.Unit != nil && *in.Unit != metric.Unit {
+		bad(w, "请使用指标指定的规范单位")
+		return nil, false
+	}
+	return &in, true
+}
+
 func (s *Server) saveObservation(w http.ResponseWriter, r *http.Request) {
 	member, id, ok := healthIDs(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Kind          string   `json:"kind"`
-		Value         *float64 `json:"value"`
-		Secondary     *float64 `json:"value_secondary"`
-		GlucoseTiming *string  `json:"glucose_timing"`
-		Meal          *string  `json:"meal"`
-		MeasuredAt    string   `json:"measured_at"`
-		Notes         string   `json:"notes"`
-		Unit          *string  `json:"unit"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if in.Value == nil {
-		bad(w, "请填写指标数值")
-		return
-	}
-	if e := health.ValidateMetric(in.Kind, *in.Value, in.Secondary); e != nil {
-		bad(w, e.Error())
-		return
-	}
-	if e := health.ValidateGlucose(in.Kind, in.GlucoseTiming, in.Meal); e != nil {
-		bad(w, e.Error())
-		return
-	}
-	at, e := time.Parse(time.RFC3339, in.MeasuredAt)
-	if e != nil || at.Year() < 1900 || at.After(time.Now().Add(5*time.Minute)) || len(in.Notes) > 4000 {
-		bad(w, "无效测量时间或备注")
+	in, ok := readObservation(w, r)
+	if !ok {
 		return
 	}
 	metric, _ := health.MetricFor(in.Kind)
-	if in.Unit != nil && *in.Unit != metric.Unit {
-		bad(w, "请使用指标指定的规范单位")
-		return
-	}
+	at := in.MeasuredAt
 	creating := id == ""
 	if creating {
 		id = ID()
@@ -403,4 +417,76 @@ func (s *Server) deleteHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Changed()
 	w.WriteHeader(204)
+}
+
+// Preserve the meter's original value, time and fingerprint even after deletion.
+// A retransmission can then acknowledge the original measurement without reviving it.
+func (s *Server) changeDeviceGlucose(w http.ResponseWriter, r *http.Request) {
+	member, id, ok := healthIDs(w, r)
+	if !ok {
+		return
+	}
+	var in *observationInput
+	if r.Method == http.MethodPut {
+		in, ok = readObservation(w, r)
+		if !ok {
+			return
+		}
+		if in.Kind != "blood_glucose" {
+			bad(w, "血糖仪记录不能更改指标类型")
+			return
+		}
+	}
+	ctx := r.Context()
+	tx, err := s.Store.DB.Begin(ctx)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if err = store.HealthWrite(ctx, tx); err != nil {
+		fail(w, err)
+		return
+	}
+	var before, result json.RawMessage
+	err = tx.QueryRow(ctx, `SELECT to_jsonb(m) FROM measurements m
+		WHERE id=$1 AND member_id=$2 AND kind='blood_glucose'
+		AND glucose_mmol IS NOT NULL AND glucose_deleted_at IS NULL FOR UPDATE`, id, member).Scan(&before)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if in == nil {
+		_, err = tx.Exec(ctx, "UPDATE measurements SET glucose_deleted_at=now() WHERE id=$1", id)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE measurements SET
+			glucose_corrected_value=nullif($2::numeric,glucose_mmol),
+			glucose_corrected_at=nullif($3::timestamptz,measured_at),
+			glucose_timing=$4,meal=$5,notes=$6 WHERE id=$1`,
+			id, in.Value, in.MeasuredAt, in.GlucoseTiming, in.Meal, in.Notes)
+		if err == nil {
+			err = tx.QueryRow(ctx, `SELECT to_jsonb(o) FROM health_observations o
+				WHERE source_record_id=$1 AND source='device' AND kind='blood_glucose'`, id).Scan(&result)
+		}
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO measurement_audit(measurement_id,previous,current)
+			SELECT id,$2,to_jsonb(m) FROM measurements m WHERE id=$1`, id, before)
+	}
+	if err == nil {
+		err = store.HealthChanged(ctx, tx)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.Changed()
+	if in == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	respond(w, http.StatusOK, result)
 }
