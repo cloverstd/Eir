@@ -168,6 +168,11 @@ def legacy_state():
         device.pop('scale_number',None)
     return obj
 before_migration=legacy_state()
+# Existing meters must not opt into history import or acquire glucose data.
+for device in before_migration['devices']:
+    device['import_history'] = False
+for measurement in before_migration['measurements']:
+    measurement.update(glucose_mmol=None, glucose_corrected_value=None, glucose_timing=None, meal=None)
 
 url='postgres://eir:'+os.environ['POSTGRES_PASSWORD']+'@postgres:5432/eir_upgrade?sslmode=disable'
 for _ in range(2): compose('run','--rm','--no-deps','-T','-e','DATABASE_URL='+url,'eir','migrate',capture_output=True)
