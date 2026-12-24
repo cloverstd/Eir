@@ -31,6 +31,11 @@ import {
   UserPlus,
 } from "lucide-react";
 import { TimeSeriesChart } from "./components/TimeSeriesChart";
+import {
+  missingWeightHeight,
+  personalReference,
+  type ChartSeries,
+} from "./chartDomain";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { ProfileFields } from "./body";
 import { memberProfile } from "./bodyDomain";
@@ -125,7 +130,15 @@ function BasicForm({
   );
 }
 
-function MetricChart({ rows, group }: { rows: Row[]; group: string }) {
+function MetricChart({
+  rows,
+  group,
+  member,
+}: {
+  rows: Row[];
+  group: string;
+  member: Row;
+}) {
   const times = [...new Set(rows.map((r) => r.time))].sort();
   const groups = [
     ...new Set(
@@ -137,11 +150,13 @@ function MetricChart({ rows, group }: { rows: Row[]; group: string }) {
         (r) => `${r.kind}|${r.estimated}|${r.age_approximate}` === key,
       ),
       first = values[0];
-    const name =
-      (metricNames[first.kind] || first.kind) +
+    const primary = first.kind === "blood_pressure"
+      ? "收缩压"
+      : metricNames[first.kind] || first.kind;
+    const name = primary +
       (first.estimated ? "（估算）" : "") +
       (first.age_approximate ? " · 年龄近似" : "");
-    const result = [
+    const result: ChartSeries[] = [
       {
         id: key,
         name,
@@ -158,6 +173,7 @@ function MetricChart({ rows, group }: { rows: Row[]; group: string }) {
       result.push({
         id: key + ":diastolic",
         name: "舒张压",
+        diastolic: true,
         data: times.map(
           (t) =>
             [
@@ -171,6 +187,8 @@ function MetricChart({ rows, group }: { rows: Row[]; group: string }) {
   return (
     <TimeSeriesChart
       series={series}
+      reference={personalReference(rows[0]?.kind, member)}
+      missingHeight={missingWeightHeight(rows[0]?.kind, member)}
       unit={rows[0]?.unit || ""}
       label="身体指标历史趋势"
       highlightWeekendsAndHolidays={
@@ -1141,6 +1159,7 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
             </div>
             {glucose ? (
               <GlucoseChart
+                member={member}
                 series={glucose.series}
                 timing={timing}
                 onChange={setTiming}
@@ -1151,7 +1170,9 @@ export function HealthProfiles({ members, refresh, api, action, busy }: Props) {
                 根据体重和当时已记录的身高计算；无历史身高时使用记录当时的成员身高，保存快照后不随资料修改变化。估算值会单独标注。
               </p>
             )}
-            {!isGlucose && <MetricChart rows={stats} group={group} />}
+            {!isGlucose && (
+              <MetricChart rows={stats} group={group} member={member} />
+            )}
             {!isGlucose && statsTotal > 200 && (
               <div className="flex flex-wrap items-center justify-end gap-3 py-2 text-xs text-muted-foreground">
                 <Button

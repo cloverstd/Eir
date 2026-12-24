@@ -15,7 +15,7 @@ import {
   metricNames,
 } from "./healthDomain";
 import type { ManualMetric } from "./healthDomain";
-import { metricSeries } from "./chartDomain";
+import { metricSeries, personalReference } from "./chartDomain";
 import { metricTheme } from "./lib/metricTheme";
 import { glucoseTiming, glucoseTimings, meals } from "./glucoseDomain";
 import { GlucoseFilter } from "./glucose";
@@ -79,9 +79,11 @@ function GlucoseCards({ byTiming }: { byTiming: Map<string, Row> }) {
 function MemberMetric({
   kind,
   group,
+  timing,
 }: {
   kind: ManualMetric;
   group: ReturnType<typeof manualMetricReport>["groups"][number];
+  timing: string;
 }) {
   const { member, latest, byTiming, points } = group;
   const series = useMemo(() => metricSeries(points, kind), [points, kind]);
@@ -147,6 +149,7 @@ function MemberMetric({
               {points.length ? (
                 <TimeSeriesChart
                   series={series}
+                  reference={personalReference(kind, member, timing)}
                   label={`${member.name}的${name}趋势`}
                   unit={glucose ? "mmol/L" : "cm"}
                   accentColor={theme.chartColor}
@@ -316,7 +319,12 @@ export function ManualMetricPage({
       ) : (
         <>
           {groups.map((group) => (
-            <MemberMetric kind={kind} key={group.member.id} group={group} />
+            <MemberMetric
+              kind={kind}
+              key={group.member.id}
+              group={group}
+              timing={timing}
+            />
           ))}
           <Card className="health-card gap-3 px-4 py-5 sm:px-5">
             <div className="flex items-center justify-between">

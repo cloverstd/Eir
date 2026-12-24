@@ -13,6 +13,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { TimeSeriesChart } from "./components/TimeSeriesChart";
+import { missingWeightHeight, personalReference } from "./chartDomain";
 import { DateField } from "./components/DatePicker";
 import { Empty, SelectField } from "./components/forms";
 import { api, date, networkRead, isOffline, connectionState } from "./api";
@@ -424,6 +425,7 @@ export function OfflinePage() {
   );
 
   const chartKinds = Object.keys(metricNames).filter((k) => !kind || kind === k);
+  const selectedMember = snapshot?.members.find((m) => m.id === member);
 
   return (
     <div className="space-y-5">
@@ -562,6 +564,8 @@ export function OfflinePage() {
                 <CardContent className="min-w-0 px-2.5 sm:px-4">
                   <TimeSeriesChart
                     label={metricNames[k]}
+                    reference={personalReference(k, selectedMember)}
+                    missingHeight={missingWeightHeight(k, selectedMember)}
                     unit={points[0].unit}
                     highlightWeekendsAndHolidays={k === "weight"}
                     series={(snapshot?.members ?? [])
@@ -577,7 +581,7 @@ export function OfflinePage() {
                         return [
                           {
                             id: m.id,
-                            name: m.name,
+                            name: member && k === "blood_pressure" ? "收缩压" : m.name,
                             data: values.map(
                               (r) =>
                                 [
@@ -590,7 +594,8 @@ export function OfflinePage() {
                             ? [
                                 {
                                   id: m.id + "-diastolic",
-                                  name: m.name + " 舒张压",
+                                  name: member ? "舒张压" : m.name + " 舒张压",
+                                  diastolic: true,
                                   lineType: "dashed" as const,
                                   data: values.map(
                                     (r) =>

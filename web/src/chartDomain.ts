@@ -7,16 +7,26 @@ export type ChartSeries = {
   data: [number, number | null][];
   color?: string;
   lineType?: "solid" | "dashed";
+  diastolic?: boolean;
   axis?: "right";
 };
+type Band = [number, number];
 export type Reference = {
   label: string;
   source: string;
   url: string;
-  band?: [number, number];
-  lines?: { value: number; label: string }[];
+  band: Band;
+  diastolicBand?: Band;
+  // These ranges exclude the upper bound and show their limits on the axis.
+  upperExclusive?: boolean;
 };
 export type Metric = "blood_pressure" | "pulse" | "weight" | "body_fat" | "waist" | "blood_glucose";
+
+function memberHeight(member: Row) {
+  const cm = Number(member.height_cm);
+  return cm >= 50 && cm <= 250 ? cm / 100 : undefined;
+}
+
 export function ageInShanghai(member: Row, now = new Date()) {
   const birth = (member.birth_date || member.birth_month || "").slice(0, 10);
   if (!birth) return null;
@@ -39,22 +49,41 @@ export function ageInShanghai(member: Row, now = new Date()) {
 }
 export function referenceFor(
   metric: Metric,
-  member: Row,
+  member: Row | undefined,
   now = new Date(),
+  timing = "",
 ): Reference | undefined {
-  if (metric === "waist" || metric === "blood_glucose") return;
+  if (!member || metric === "waist") return;
   const age = ageInShanghai(member, now);
   if (age === null || age < 18) return;
   if (metric === "blood_pressure")
     return {
-      label: "成人血压正常上界参考线",
-      source: "American Heart Association",
-      url: "https://www.heart.org/en/health-topics/high-blood-pressure/blood-pressure-explained",
-      lines: [
-        { value: 120, label: "收缩压参考 120" },
-        { value: 80, label: "舒张压参考 80" },
-      ],
+      label: "成人血压参考（不含正常高值）",
+      source: "国家卫生健康委员会",
+      url: "https://www.nhc.gov.cn/sps/c100088/202301/f01895a06c5349ef999f25da833c166d/files/1732844468193_68545.pdf#page=56",
+      band: [90, 120],
+      diastolicBand: [60, 80],
+      upperExclusive: true,
     };
+  if (metric === "blood_glucose") {
+    if (timing === "fasting")
+      return {
+        label: "成人空腹血糖参考",
+        source: "国家卫生健康委员会",
+        url: "https://www.nhc.gov.cn/sps/c100088/202301/f01895a06c5349ef999f25da833c166d/files/1732844468278_20318.pdf#page=64",
+        band: [3.9, 6.1],
+        upperExclusive: true,
+      };
+    if (timing === "after_2h")
+      return {
+        label: "餐后 2 小时参考 · 3.9 仅为阴影下沿",
+        source: "国家医疗保障局",
+        url: "https://www.nhsa.gov.cn/art/2024/9/15/art_14_13876.html",
+        band: [3.9, 7.8],
+        upperExclusive: true,
+      };
+    return;
+  }
   if (metric === "pulse")
     return {
       label: "成人静息参考",
@@ -63,13 +92,14 @@ export function referenceFor(
       band: [60, 100],
     };
   if (metric === "weight") {
-    const height = Number(member.height_cm) / 100;
-    if (!Number.isFinite(height) || height <= 0) return;
+    const height = memberHeight(member);
+    if (!height) return;
     return {
-      label: "中国成人一般参考 · 18.5 ≤ BMI < 24",
+      label: `按当前身高 ${member.height_cm} cm · 18.5 ≤ BMI < 24`,
       source: "国家卫生健康委员会",
-      url: "https://www.nhc.gov.cn/ylyjs/zcwj/202412/75cb79c171c94def9e768193e65484f7/files/1736390749000_59785.pdf",
+      url: "https://www.nhc.gov.cn/wjw/ylyjs/202412/b3d40e0141834897808ce6c9dce76a60/files/1736390749000_59785.pdf#page=2",
       band: [18.5 * height * height, 24 * height * height],
+      upperExclusive: true,
     };
   }
   if (age > 80 || !["male", "female"].includes(member.sex)) return;
@@ -93,6 +123,72 @@ export function referenceFor(
     band: bands[index],
   };
 }
+
+// Health history and offline snapshots also contain unrelated metrics.
+export function personalReference(kind: string, member?: Row, timing = "") {
+  if (kind === "weight" || kind === "blood_pressure" || kind === "blood_glucose")
+    return referenceFor(kind, member, new Date(), timing);
+}
+
+export function missingWeightHeight(kind: string, member?: Row) {
+  if (kind !== "weight" || !member) return false;
+  return !memberHeight(member) && (ageInShanghai(member) ?? 0) >= 18;
+}
+
+export function referenceRange(band: Band) {
+  return `${+band[0].toFixed(2)}–<${+band[1].toFixed(2)}`;
+}
+
+export function referenceDescription(reference: Reference, unit: string) {
+  const primary = referenceRange(reference.band);
+  if (!reference.diastolicBand) return `${primary} ${unit}`;
+  return `收缩压 ${primary}，舒张压 ${referenceRange(reference.diastolicBand)} ${unit}`;
+}
+
+// Prefer the band edges to nearby grid ticks. Keep the same scale when a
+// legend item is toggled, but recalculate for a new time window or member.
+export function referenceAxis(
+  reference: Reference,
+  series: Pick<ChartSeries, "data" | "axis">[],
+  plotHeight: number,
+) {
+  const edges = [...(reference.diastolicBand ?? []), ...reference.band];
+  let min = edges[0];
+  let max = edges[edges.length - 1];
+  for (const line of series) {
+    if (line.axis === "right") continue;
+    for (const [, value] of line.data) {
+      if (value === null || !Number.isFinite(value)) continue;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  const padding = (max - min) * 0.1;
+  min = Math.max(0, Math.floor(min - padding));
+  max = Math.ceil(max + padding);
+  const span = max - min;
+  const target = span / 6;
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 5, 10]
+    .map((n) => n * magnitude)
+    .find((n) => n >= target)!;
+  const ticks = [...edges];
+  const gap = (span * 15) / plotHeight;
+  for (let i = Math.ceil(min / step); i <= Math.floor(max / step); i++) {
+    const value = i * step;
+    if (edges.every((edge) => Math.abs(edge - value) >= gap))
+      ticks.push(value);
+  }
+  // An outlier can squeeze adjacent limits together. Stagger their labels
+  // horizontally instead of hiding one or shifting its Y position.
+  const staggered = new Set<number>();
+  for (let i = 1; i < edges.length; i++) {
+    if (edges[i] - edges[i - 1] < gap && !staggered.has(edges[i - 1]))
+      staggered.add(edges[i]);
+  }
+  return { min, max, edges, staggered, ticks: ticks.sort((a, b) => a - b) };
+}
+
 export function metricSeries(rows: Row[], metric: Metric): ChartSeries[] {
   if (metric === "blood_glucose") return glucoseView(rows, "").series;
   const keys =
@@ -126,6 +222,7 @@ export function metricSeries(rows: Row[], metric: Metric): ChartSeries[] {
     );
   const series: ChartSeries[] = keys.map(([key, name]) => ({
     id: key,
+    ...(key === "diastolic" && { diastolic: true }),
     name,
     data: points.map((row) => [
       Date.parse(row.measured_at),

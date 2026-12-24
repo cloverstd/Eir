@@ -34,7 +34,9 @@ import {
   loadSeries,
   metricSeries,
   familyMetricSeries,
+  missingWeightHeight,
   referenceFor,
+  referenceDescription,
   zoomRange,
 } from "./chartDomain";
 import type { Metric, TimeRange } from "./chartDomain";
@@ -274,7 +276,7 @@ function MetricPlot({
           {familyMembers
             ? "颜色区分成员，各测量时段单独连线。"
             : "颜色区分空腹和餐后 1、2、3 小时。"}
-          在血糖数据页可按时段筛选。
+          在血糖数据页选择空腹或餐后 2 小时，可查看成人参考带。
         </p>
       ) : metric === "waist" ? (
         <p>
@@ -298,8 +300,9 @@ function MetricPlot({
             className="underline decoration-dotted underline-offset-4"
           >
             {reference.label}
-            {reference.band &&
-              ` · ${number(reference.band[0])}–${number(reference.band[1])} ${units[metric]}`}
+            {reference.upperExclusive
+              ? ` · ${referenceDescription(reference, units[metric])}`
+              : ` · ${number(reference.band[0])}–${number(reference.band[1])} ${units[metric]}`}
           </a>
           <p>依据成员当前资料 · {reference.source}</p>
         </>
@@ -345,6 +348,7 @@ function MetricPlot({
             label={`${familyMembers ? "全员" : showMemberName ? `${member.name}的` : ""}${titles[metric]}趋势`}
             memberName={showMemberName ? member.name : undefined}
             reference={reference}
+            missingHeight={!familyMembers && missingWeightHeight(metric, member)}
             range={range}
             domain={domain}
             individualReadings={metric === "blood_glucose"}

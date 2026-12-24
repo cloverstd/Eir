@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Row } from "./api";
 import type { ChartSeries } from "./chartDomain";
+import { personalReference } from "./chartDomain";
 import { TimeSeriesChart } from "./components/TimeSeriesChart";
 import { Button } from "./components/ui/button";
 import { glucoseTimings, meals } from "./glucoseDomain";
@@ -113,10 +114,12 @@ export function GlucoseFilter({
 }
 
 export function GlucoseChart({
+  member,
   series,
   timing,
   onChange,
 }: {
+  member: Row;
   series: ChartSeries[];
   timing: string;
   onChange: (timing: string) => void;
@@ -127,6 +130,7 @@ export function GlucoseChart({
       {series.length > 0 && (
         <TimeSeriesChart
           series={series}
+          reference={personalReference("blood_glucose", member, timing)}
           unit="mmol/L"
           label="血糖逐次测量趋势"
           individualReadings

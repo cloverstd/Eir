@@ -13,6 +13,7 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import { useIsMobile } from "../hooks/use-mobile";
 import type { ChartSeries, Reference, TimeRange } from "../chartDomain";
+import { referenceAxis, referenceDescription, referenceRange } from "../chartDomain";
 import { weekendAndHolidayPieces } from "../dateDomain";
 
 echarts.use([
@@ -60,6 +61,7 @@ type Props = {
   label: string;
   memberName?: string;
   reference?: Reference;
+  missingHeight?: boolean;
   range?: TimeRange;
   domain?: TimeRange;
   showExtrema?: boolean;
@@ -75,6 +77,7 @@ export function TimeSeriesChart({
   label,
   memberName,
   reference,
+  missingHeight,
   range,
   domain,
   showExtrema,
@@ -112,8 +115,6 @@ export function TimeSeriesChart({
     const last = times.length
       ? times.reduce((a, b) => Math.max(a, b), -Infinity)
       : Date.now();
-    const referenceValues =
-      reference?.band || reference?.lines?.map((line) => line.value) || [];
     const bounds = range ||
       domain || {
         from: first,
@@ -143,7 +144,31 @@ export function TimeSeriesChart({
         )
       : [];
     const showRightAxis = Boolean(rightAxis && rightSeriesIds.size);
-    const singleSeriesFill = plottedSeries.length === 1;
+    const top = 26;
+    const bottom = 58;
+    const axis = reference?.upperExclusive
+      ? referenceAxis(
+          reference,
+          plottedSeries.map(({ s, data }) => ({ axis: s.axis, data })),
+          Math.max(1, chart.getHeight() - top - bottom),
+        )
+      : undefined;
+    const edgeStyle = { color: "#334155", fontWeight: 600, fontSize: 11 };
+    const offset = axis?.staggered.size
+      ? Math.max(...axis.edges.map((value) => String(+value.toFixed(2)).length)) * 7 + 4
+      : 0;
+    const singleSeriesFill =
+      plottedSeries.length === 1 && !axis && !individualReadings;
+    const bands = plottedSeries.map(({ s }, index) =>
+      s.diastolic ? reference?.diastolicBand : index === 0 ? reference?.band : undefined,
+    );
+    const legendLabels = new Map<string, string>();
+    if (axis) {
+      plottedSeries.forEach(({ s }, index) => {
+        const band = bands[index];
+        if (band) legendLabels.set(s.name, `${s.name}  ${referenceRange(band)}`);
+      });
+    }
     const extremaSeries = (): LineSeriesOption => {
       let min = Infinity;
       let max = -Infinity;
@@ -203,12 +228,14 @@ export function TimeSeriesChart({
           fontSize: 11,
         },
         grid: {
-          left: mobile ? 42 : 52,
+          left: axis ? Math.max(52, offset * 2 + 8) : mobile ? 42 : 52,
           right: showRightAxis ? (mobile ? 42 : 52) : mobile ? 14 : 22,
-          top: 26,
-          bottom: 58,
+          top,
+          bottom,
         },
         legend: {
+          selected: legendSelection.current,
+          formatter: (name: string) => legendLabels.get(name) ?? name,
           ...(individualReadings && {
             selectedMode: false,
             data: plottedSeries.map(({ s }) => s.name),
@@ -299,19 +326,30 @@ export function TimeSeriesChart({
             position: "left",
             scale: true,
             axisLabel: {
+              customValues: axis?.ticks,
               color: "#64748b",
-              formatter: (value: number) =>
-                value.toLocaleString("zh-CN", { maximumFractionDigits: 1 }),
+              rich: {
+                edge: edgeStyle,
+                offset: { ...edgeStyle, padding: [0, offset, 0, 0] },
+              },
+              formatter: (value: number) => {
+                if (axis?.edges.includes(value)) {
+                  const style = axis.staggered.has(value) ? "offset" : "edge";
+                  return `{${style}|${+value.toFixed(2)}}`;
+                }
+                return value.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
+              },
             },
+            axisTick: { show: false, customValues: axis?.ticks },
             splitLine: { lineStyle: { color: "#eef2f6", type: "dashed" } },
-            min: referenceValues.length
-              ? (value: { min: number }) =>
-                  Math.floor(Math.min(value.min, ...referenceValues) - 1)
-              : undefined,
-            max: referenceValues.length
-              ? (value: { max: number }) =>
-                  Math.ceil(Math.max(value.max, ...referenceValues) + 1)
-              : undefined,
+            min: axis?.min ?? (reference
+              ? ({ min }: { min: number }) =>
+                  Math.floor(Math.min(min, reference.band[0]) - 1)
+              : undefined),
+            max: axis?.max ?? (reference
+              ? ({ max }: { max: number }) =>
+                  Math.ceil(Math.max(max, reference.band[1]) + 1)
+              : undefined),
           },
           ...(rightAxis
             ? [
@@ -339,6 +377,8 @@ export function TimeSeriesChart({
         series: plottedSeries
           .map<LineSeriesOption>(({ s, data }, index) => {
             const lineColor = seriesColors[index];
+            const band = bands[index];
+            const shade = reference?.diastolicBand ? lineColor : "#059669";
             return {
               id: s.id,
               name: s.name,
@@ -374,54 +414,35 @@ export function TimeSeriesChart({
                     },
                   }
                 : {}),
-              ...(index === 0 && reference?.band
+              markArea: band
                 ? {
-                    markArea: {
-                      silent: true,
-                      itemStyle: { color: "rgba(16, 185, 129, 0.08)" },
-                      data: [
-                        [
-                          { yAxis: reference.band[0] },
-                          { yAxis: reference.band[1] },
-                        ] as [{ yAxis: number }, { yAxis: number }],
-                      ],
+                    silent: true,
+                    label: { show: false },
+                    itemStyle: {
+                      color: axis ? hexToRgba(shade, 0.12) : "rgba(16, 185, 129, 0.08)",
+                      borderColor: hexToRgba(shade, 0.4),
+                      borderWidth: axis ? 1 : 0,
                     },
+                    data: [[{ yAxis: band[0] }, { yAxis: band[1] }]],
                   }
-                : {}),
-              ...(index === 0 && reference?.lines
-                ? {
-                    markLine: {
-                      silent: true,
-                      symbol: "none",
-                      lineStyle: { type: "dashed" as const, color: "#94a3b8" },
-                      label: {
-                        position: "insideEndTop" as const,
-                        fontSize: 10,
-                        color: "#64748b",
-                        formatter: (p: any) => p.name,
-                      },
-                      data: reference.lines.map((line) => ({
-                        yAxis: line.value,
-                        name: line.label,
-                      })),
-                    },
-                  }
-                : {}),
+                : undefined,
             };
           })
           .concat(showExtrema ? [extremaSeries()] : []),
       },
-      { replaceMerge: ["series", "yAxis", "visualMap"], silent: true },
+      // A series ID can survive a change of member or glucose filter.
+      // Rebuild its markers too, so omitted bands never persist from the old view.
+      { notMerge: true, silent: true },
     );
-    if (!showExtrema) return;
     const onLegendChange = (event: unknown) => {
       const { selected } = event as { selected: Record<string, boolean> };
-      legendSelection.current = { ...legendSelection.current, ...selected };
-      chart.setOption({ series: [extremaSeries()] }, { silent: true });
+      legendSelection.current = selected;
+      if (showExtrema)
+        chart.setOption({ series: [extremaSeries()] }, { silent: true });
     };
     chart.on("legendselectchanged", onLegendChange);
     return () => {
-      chart.off("legendselectchanged", onLegendChange);
+      if (!chart.isDisposed()) chart.off("legendselectchanged", onLegendChange);
     };
   }, [
     series,
@@ -441,11 +462,34 @@ export function TimeSeriesChart({
     domain?.to,
   ]);
   return (
-    <div
-      ref={ref}
-      className="h-68 w-full min-w-0 sm:h-80"
-      role="img"
-      aria-label={label}
-    />
+    <>
+      <div
+        ref={ref}
+        className="h-68 w-full min-w-0 sm:h-80"
+        role="img"
+        aria-label={
+          reference?.upperExclusive
+            ? `${label} · ${reference.label} · ${referenceDescription(reference, unit)}`
+            : label
+        }
+      />
+      {missingHeight && (
+        <p className="mt-1 text-center text-xs text-muted-foreground">
+          缺少有效身高，暂不显示体重参考带。
+        </p>
+      )}
+      {reference?.upperExclusive && !reference.diastolicBand && (
+        <p className="mt-1 text-center text-xs leading-5 text-muted-foreground">
+          <a
+            href={reference.url}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-dotted underline-offset-4"
+          >
+            {reference.label}
+          </a>
+        </p>
+      )}
+    </>
   );
 }
