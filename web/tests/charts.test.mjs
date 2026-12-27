@@ -1,9 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {applyZoom, loadSeries, familyMetricSeries, metricSeries, referenceFor, zoomRange} from "../src/chartDomain.ts";
+import {applyZoom, loadSeries, familyMetricSeries, metricSeries, referenceFor, seriesExtrema, zoomRange} from "../src/chartDomain.ts";
 import {normalizeSearch} from "../src/routingDomain.ts";
 
 const now = new Date("2026-10-18T04:00:00Z");
+test("extrema include every tie within the visible bounds and ignore gaps", () => {
+  const data = [
+    [0, 140], [1, 135], [2, 110], [3, null], [4, 120], [5, NaN],
+    [6, 135], [7, Infinity], [8, 110], [9, 100],
+  ];
+  assert.deepEqual(seriesExtrema(data, {from: 1, to: 8}), {
+    min: 110, max: 135,
+    points: [
+      {coord: [1, 135], kind: "max"}, {coord: [2, 110], kind: "min"},
+      {coord: [6, 135], kind: "max"}, {coord: [8, 110], kind: "min"},
+    ],
+  });
+  assert.deepEqual(seriesExtrema(data, {from: 2, to: 5}).points, [
+    {coord: [2, 110], kind: "min"}, {coord: [4, 120], kind: "max"},
+  ]);
+});
+
+test("empty, single and flat curves have no markers but valid weight bounds survive", () => {
+  const bounds = {from: 1, to: 3};
+  assert.equal(seriesExtrema([], bounds), undefined);
+  assert.equal(seriesExtrema([[0, 5], [1, null], [2, -Infinity], [3, NaN]], bounds), undefined);
+  for (const data of [[[1, 70]], [[1, 70], [2, null], [3, 70]]]) {
+    assert.deepEqual(seriesExtrema(data, bounds), {min: 70, max: 70, points: []});
+  }
+});
+
 test("adult references respect age, sex, height and exact age-band boundaries", () => {
   const person = {sex: "male", birth_date: "1986-10-19", height_cm: 170};
   assert.deepEqual(referenceFor("body_fat", person, now).band, [8, 19.9]);

@@ -7,13 +7,19 @@ import {
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
   TooltipComponent,
   VisualMapPiecewiseComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { useIsMobile } from "../hooks/use-mobile";
 import type { ChartSeries, Reference, TimeRange } from "../chartDomain";
-import { referenceAxis, referenceDescription, referenceRange } from "../chartDomain";
+import {
+  referenceAxis,
+  referenceDescription,
+  referenceRange,
+  seriesExtrema,
+} from "../chartDomain";
 import { weekendAndHolidayPieces } from "../dateDomain";
 
 echarts.use([
@@ -23,11 +29,13 @@ echarts.use([
   TooltipComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
   VisualMapPiecewiseComponent,
   CanvasRenderer,
 ]);
 const defaultColors = ["#2563eb", "#f43f5e", "#0d9488", "#7c3aed", "#f97316"];
 const calendarHighlightColor = "#f97316";
+const extremaColors = { max: "#ea580c", min: "#2563eb" };
 const chartDate = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai" });
 const chartWeekday = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -121,12 +129,12 @@ export function TimeSeriesChart({
         to: last === first ? last + 60000 : last,
       };
     const plottedSeries = series
-      .map((s) => ({
-        s,
-        data: range
+      .map((s) => {
+        const data = range
           ? s.data.filter(([stamp]) => stamp >= range.from && stamp <= range.to)
-          : s.data,
-      }))
+          : s.data;
+        return { s, data, extrema: seriesExtrema(data, bounds) };
+      })
       .filter(
         ({ s, data }) =>
           s.axis !== "right" || data.some(([, value]) => value !== null),
@@ -172,19 +180,10 @@ export function TimeSeriesChart({
     const extremaSeries = (): LineSeriesOption => {
       let min = Infinity;
       let max = -Infinity;
-      for (const { name, data } of series) {
-        if (legendSelection.current[name] === false) continue;
-        for (const [stamp, value] of data) {
-          if (
-            stamp < bounds.from ||
-            stamp > bounds.to ||
-            value === null ||
-            !Number.isFinite(value)
-          )
-            continue;
-          min = Math.min(min, value);
-          max = Math.max(max, value);
-        }
+      for (const { s, extrema } of plottedSeries) {
+        if (!extrema || legendSelection.current[s.name] === false) continue;
+        min = Math.min(min, extrema.min);
+        max = Math.max(max, extrema.max);
       }
       // Keep the chart-wide markers independent of the individual legend entries.
       return {
@@ -205,14 +204,14 @@ export function TimeSeriesChart({
                   {
                     yAxis: max,
                     name: `最高 ${max} ${unit}`,
-                    lineStyle: { color: "#e11d48" },
-                    label: { position: "insideEndTop", color: "#e11d48" },
+                    lineStyle: { color: extremaColors.max },
+                    label: { position: "insideEndTop", color: extremaColors.max },
                   },
                   {
                     yAxis: min,
                     name: `最低 ${min} ${unit}`,
-                    lineStyle: { color: "#2563eb", dashOffset: 6 },
-                    label: { position: "insideStartTop", color: "#2563eb" },
+                    lineStyle: { color: extremaColors.min, dashOffset: 6 },
+                    label: { position: "insideStartTop", color: extremaColors.min },
                   },
                 ],
         },
@@ -375,7 +374,7 @@ export function TimeSeriesChart({
             : []),
         ],
         series: plottedSeries
-          .map<LineSeriesOption>(({ s, data }, index) => {
+          .map<LineSeriesOption>(({ s, data, extrema }, index) => {
             const lineColor = seriesColors[index];
             const band = bands[index];
             const shade = reference?.diastolicBand ? lineColor : "#059669";
@@ -387,6 +386,21 @@ export function TimeSeriesChart({
               data,
               showSymbol: individualReadings || s.data.length < 80,
               symbolSize: 6,
+              markPoint: extrema?.points.length
+                ? {
+                    z: 6, // Keep the white outline above the weight guide lines.
+                    silent: true,
+                    symbol: "circle",
+                    symbolSize: 10,
+                    label: { show: false },
+                    itemStyle: { borderColor: "#fff", borderWidth: 2 },
+                    data: extrema.points.map(({ coord, kind }) => ({
+                      name: kind === "max" ? "最高" : "最低",
+                      coord,
+                      itemStyle: { color: extremaColors[kind] },
+                    })),
+                  }
+                : undefined,
               connectNulls: false,
               smooth: individualReadings ? false : 0.35,
               smoothMonotone: "x",

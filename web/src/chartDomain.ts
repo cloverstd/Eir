@@ -10,6 +10,30 @@ export type ChartSeries = {
   diastolic?: boolean;
   axis?: "right";
 };
+
+export function seriesExtrema(data: ChartSeries["data"], { from, to }: TimeRange) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const [stamp, value] of data) {
+    if (stamp >= from && stamp <= to && value !== null && Number.isFinite(value)) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  if (min === Infinity) return;
+
+  // A flat series still contributes to the chart-wide weight lines.
+  const points: { coord: [number, number]; kind: "min" | "max" }[] = [];
+  if (min !== max) {
+    for (const [stamp, value] of data) {
+      if (stamp >= from && stamp <= to && (value === min || value === max)) {
+        points.push({ coord: [stamp, value], kind: value === max ? "max" : "min" });
+      }
+    }
+  }
+  return { min, max, points };
+}
+
 type Band = [number, number];
 export type Reference = {
   label: string;
