@@ -705,6 +705,8 @@ bool guide_response(guide::Batch &batch, Packet &p) {
       if (!batch.add(p.bytes, p.len))
         return false;
       deadline = esp_timer_get_time() + 15000000;
+    } else if (cuff.tx && p.handle == cuff.tx) {
+      batch.context(p.bytes, p.len);
     }
   }
   return false;
@@ -831,8 +833,8 @@ bool guide_drain(const Device &d, size_t &cursor) {
       if (n != sizeof(row))
         break;
       if (!(row.size & 0x80)) {
-        if (row.size < 10 || row.size > 17 ||
-            !enqueue(d, 1, {row.bytes, row.bytes + row.size}))
+        if (row.length() < 10 || row.length() > sizeof(row.bytes) ||
+            !enqueue(d, 1, {row.bytes, row.bytes + row.length()}, row.meal()))
           break;
         --budget;
       }

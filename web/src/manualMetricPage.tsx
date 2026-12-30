@@ -40,13 +40,13 @@ type Props = {
 
 function GlucoseCards({ byTiming }: { byTiming: Map<string, Row> }) {
   return (
-    <div className="grid grid-cols-6 gap-2 sm:grid-cols-5 sm:gap-3">
+    <div className="grid grid-cols-3 gap-2 lg:grid-cols-6 lg:gap-3">
       {glucoseTimings.map((slot) => {
         const row = byTiming.get(slot.id);
         return (
           <Card
             key={slot.id}
-            className="health-card col-span-2 gap-1 px-2 py-3.5 max-sm:nth-[-n+2]:col-span-3 sm:col-span-1 sm:px-3"
+            className="health-card gap-1 px-2 py-3.5 sm:px-3"
           >
             <div className="flex items-center gap-1.5 text-sm font-medium">
               <span
@@ -60,11 +60,11 @@ function GlucoseCards({ byTiming }: { byTiming: Map<string, Row> }) {
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-baseline gap-1.5">
-              <strong className="text-2xl tabular-nums">
+            <div className="flex flex-wrap items-baseline gap-1 sm:gap-1.5">
+              <strong className="text-xl tabular-nums sm:text-2xl">
                 {row?.value ?? "—"}
               </strong>
-              <span className="text-xs text-muted-foreground">mmol/L</span>
+              <span className="text-[10px] text-muted-foreground sm:text-xs">mmol/L</span>
             </div>
             <p className="text-[11px] text-muted-foreground">
               {row ? date(row.measured_at) : "暂无测量"}

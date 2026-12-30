@@ -21,9 +21,12 @@ export function GlucoseFields({ record }: { record: Row | null }) {
     <div className="col-span-full space-y-4">
       <fieldset>
         <legend className="mb-2 text-sm font-medium">测量时段</legend>
-        <div className={`grid gap-1.5 ${device ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-5"}`}>
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
           {choices.map((t) => (
-            <label className={choiceClass} key={t.id}>
+            <label
+              className={t.id ? choiceClass : choiceClass + " col-span-full"}
+              key={t.id}
+            >
               <input
                 type="radio"
                 required
@@ -52,7 +55,7 @@ export function GlucoseFields({ record }: { record: Row | null }) {
           </p>
         )}
         <p className="mt-2 text-xs text-muted-foreground">
-          餐一、餐二、餐三分别指餐后 1、2、3 小时。
+          “餐后”表示间隔未知。餐一、餐二、餐三分别指餐后 1、2、3 小时。
         </p>
       </fieldset>
       {timing && timing !== "fasting" && (
@@ -90,7 +93,7 @@ export function GlucoseFilter({
     <div
       role="group"
       aria-label="筛选血糖时段"
-      className="grid grid-cols-6 gap-1"
+      className="grid grid-cols-7 gap-1"
     >
       {[{ id: "", name: "全部", color: "" }, ...glucoseTimings].map((t) => (
         <Button
@@ -102,7 +105,7 @@ export function GlucoseFilter({
         >
           {t.color && (
             <span
-              className="size-2 rounded-full"
+              className="size-2 rounded-full max-[380px]:hidden"
               style={{ background: t.color }}
             />
           )}

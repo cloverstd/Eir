@@ -201,7 +201,8 @@ std::string record_fingerprint(int u, const std::vector<uint8_t> &r) {
   if(psa_hash_compute(PSA_ALG_SHA_256,(const uint8_t*)input.data(),input.size(),digest,32,&n)!=PSA_SUCCESS) return "";
   return hex(digest,32);
 }
-bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
+bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r,
+             uint8_t glucose_meal_code) {
   const bool glucose = d.profile == guide::profile;
   if (glucose && (r.size()<10 || r.size()>17)) return false;
   if (!glucose && (r.size() != 16 || r[0] > 0xe1))
@@ -225,6 +226,9 @@ bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
   auto scope=cJSON_Parse(lifecycle_snapshot().c_str());auto scope_key=str(scope,"binding_id")+":"+str(scope,"data_epoch");cJSON_Delete(scope);
   auto raw = hex(r.data(), r.size());
   std::string key = scope_key + ":" + d.id + ":" + std::to_string(u) + ":" + raw;
+  // Receipts identify an exact payload. Measurement deduplication still
+  // uses the original sequence and base time, independent of the marker.
+  if (glucose_meal_code) key += ":meal:" + std::to_string(glucose_meal_code);
   uint8_t digest[32];
   size_t digest_len = 0;
   if (psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)key.data(), key.size(),
@@ -251,6 +255,8 @@ bool enqueue(const Device &d, int u, const std::vector<uint8_t> &r) {
   cJSON_AddNumberToObject(j, "user_slot", u);
   cJSON_AddNumberToObject(j, "record_sequence", glucose ? guide::le16(&r[1]) : omron::le16(&r[10]));
   cJSON_AddStringToObject(j, "raw_hex", raw.c_str());
+  if (glucose_meal_code)
+    cJSON_AddNumberToObject(j, "glucose_meal_code", glucose_meal_code);
   auto s = js(j);
   cJSON_Delete(j);
   auto *f = fopen("/data/pending.tmp", "wb");

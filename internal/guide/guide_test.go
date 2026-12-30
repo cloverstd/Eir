@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+func TestTiming(t *testing.T) {
+	for code, want := range map[byte]string{1: "before_meal", 2: "after_meal", 3: "fasting"} {
+		if got := Timing(0x16, code); got == nil || *got != want {
+			t.Fatalf("meal %d: %v", code, got)
+		}
+		if Timing(0x06, code) != nil {
+			t.Fatal("unexpected timing without a context flag")
+		}
+	}
+	for _, code := range []byte{0, 4, 5, 255} {
+		if Timing(0x16, code) != nil {
+			t.Fatal(code)
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	raw := []byte{0x17, 42, 0, 0xea, 7, 12, 22, 23, 50, 0, 30, 0, 56, 0xc0, 0x11}
 	loc := time.FixedZone("east", 8*3600)

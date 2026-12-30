@@ -41,7 +41,7 @@ DO $$
 DECLARE
  old_check record;
 BEGIN
- IF NOT EXISTS (SELECT 1 FROM schema_versions WHERE version=10) THEN
+ IF NOT EXISTS (SELECT 1 FROM schema_versions WHERE version=11) THEN
   -- The old multi-column checks have generated names that vary by migration history.
   FOR old_check IN
    SELECT conrelid::regclass AS rel, conname FROM pg_constraint
@@ -51,10 +51,11 @@ BEGIN
    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', old_check.rel, old_check.conname);
   END LOOP;
   ALTER TABLE manual_observations ADD CONSTRAINT manual_observations_glucose_timing_check
-   CHECK (glucose_timing IS NULL OR (kind='blood_glucose' AND glucose_timing IN ('fasting','before_meal','after_1h','after_2h','after_3h')));
+   CHECK (glucose_timing IS NULL OR (kind='blood_glucose' AND glucose_timing IN ('fasting','before_meal','after_meal','after_1h','after_2h','after_3h')));
   ALTER TABLE measurements ADD CONSTRAINT measurements_glucose_timing_check
-   CHECK (glucose_timing IS NULL OR (kind='blood_glucose' AND glucose_timing IN ('fasting','before_meal','after_1h','after_2h','after_3h')));
-  INSERT INTO schema_versions(version) VALUES(10);
+   CHECK (glucose_timing IS NULL OR (kind='blood_glucose' AND glucose_timing IN ('fasting','before_meal','after_meal','after_1h','after_2h','after_3h')));
+  INSERT INTO schema_versions(version) VALUES(10) ON CONFLICT DO NOTHING;
+  INSERT INTO schema_versions(version) VALUES(11);
  END IF;
 END $$;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS import_history boolean NOT NULL DEFAULT false;

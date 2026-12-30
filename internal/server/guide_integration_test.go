@@ -74,6 +74,7 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	send("stored")
 	in.MessageID = ID()
 	raw[0] |= 16
+	in.GlucoseMealCode = 1 // replay must not add a marker to the existing reading
 	if b := send("stored"); *a.MeasurementID != *b.MeasurementID {
 		t.Fatal("replay")
 	}
@@ -81,7 +82,7 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	request("POST", "bindings", map[string]any{"device_id": d, "member_id": other, "user_slot": 1}, 200)
 	raw[1]++
 	in.MessageID = ID()
-	send("stored")
+	b := send("stored")
 	raw[1]++
 	in.MessageID = ID()
 	exec("INSERT INTO device_baselines VALUES($1,1,$2)", d, fmt.Sprintf("%x", sha256.Sum256(raw[1:10])))
@@ -110,7 +111,11 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	}
 	for _, item := range page["items"].([]any) {
 		row := item.(map[string]any)
-		if row["source"] != "device" || row["value"] != 5.6 || row["glucose_timing"] != nil {
+		var timing any
+		if row["source_record_id"] == *b.MeasurementID {
+			timing = "before_meal"
+		}
+		if row["source"] != "device" || row["value"] != 5.6 || row["glucose_timing"] != timing || row["meal"] != nil {
 			t.Fatal(row)
 		}
 	}
@@ -142,6 +147,7 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	}
 	// Replay the same meter sequence under a new message ID.
 	in.DataEpoch, in.MessageID, raw[1] = sys.DataEpoch, ID(), 42
+	in.GlucoseMealCode = 3 // must not overwrite a correction
 	if replay := send("stored"); *replay.MeasurementID != id {
 		t.Fatal(replay)
 	}
@@ -160,6 +166,11 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	input["glucose_timing"], input["meal"] = nil, nil
 	if row := request("PUT", path, input, 200); row["glucose_timing"] != nil || row["meal"] != nil {
 		t.Fatal(row)
+	}
+	in.MessageID = ID()
+	send("stored")
+	if row := request("GET", query+member, nil, 200)["items"].([]any)[0].(map[string]any); row["glucose_timing"] != nil {
+		t.Fatal("replay restored a cleared marker", row)
 	}
 	request("DELETE", path, nil, 204)
 	request("PUT", path, input, 404)
@@ -190,5 +201,16 @@ func TestGuideBackfillIntegration(t *testing.T) {
 		WHERE measurement_id=$1 AND current->>'glucose_corrected_value' IS NOT NULL)=3
 		FROM measurements WHERE id=$1`, id).Scan(&intact); err != nil || !intact {
 		t.Fatal("original data or audit missing", err)
+	}
+
+	// Unlike an edit, a new meter reading takes the exact timing sent by
+	// the device. Postprandial alone gives no information about elapsed hours.
+	for code, want := range map[uint8]string{2: "after_meal", 3: "fasting"} {
+		raw[1], in.MessageID, in.GlucoseMealCode = 50+code, ID(), code
+		m := send("stored")
+		var timing string
+		if err := db.DB.QueryRow(ctx, "SELECT glucose_timing FROM measurements WHERE id=$1", *m.MeasurementID).Scan(&timing); err != nil || timing != want {
+			t.Fatal(code, timing, err)
+		}
 	}
 }

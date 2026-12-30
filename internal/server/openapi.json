@@ -6026,8 +6026,8 @@
       "GlucoseTiming": {
         "type": "string",
         "nullable": true,
-        "enum": ["fasting", "before_meal", "after_1h", "after_2h", "after_3h", null],
-        "description": "仅 blood_glucose。空腹、餐前、餐后 1、2、3 小时。旧记录可为空。旧客户端编辑手动血糖时省略或传 null 会保留原时段和餐次。"
+        "enum": ["fasting", "before_meal", "after_meal", "after_1h", "after_2h", "after_3h", null],
+        "description": "仅 blood_glucose。空腹、餐前、餐后（间隔未知）、餐后 1、2、3 小时。旧记录可为空。旧客户端编辑手动血糖时省略或传 null 会保留原时段和餐次。"
       },
       "GlucoseMeal": {
         "type": "string",

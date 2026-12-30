@@ -152,9 +152,9 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 }
 ```
 
-- `glucose_timing` 为 `fasting`（空腹）、`before_meal`（餐前）、`after_1h`、`after_2h` 或 `after_3h`。餐前和餐后可选 `meal`，取值为 `breakfast`、`lunch`、`dinner`。空腹不得指定餐次。其他指标不能携带非空血糖字段。
+- `glucose_timing` 为 `fasting`（空腹）、`before_meal`（餐前）、`after_meal`（餐后，间隔未知）、`after_1h`、`after_2h` 或 `after_3h`。餐前和餐后可选 `meal`，取值为 `breakfast`、`lunch`、`dinner`。空腹不得指定餐次。其他指标不能携带非空血糖字段。
 - 新表单要求选择时段。为兼容旧客户端，两个字段均缺失或为空值（`null`）时，新增血糖标为未标注，编辑已有血糖保留原标注。指定时段并省略餐次或传入 `null` 可清空餐次。改为其他指标时清空两个字段。
-- 每次新增独立保存。写入响应、`GET /api/v1/health/observations` 和离线快照的 `observations` 返回两个可空字段。血糖图读取逐次记录，`health/statistics` 保留原汇总语义。设备和 MQTT 协议不变。
+- 每次新增独立保存。写入响应、`GET /api/v1/health/observations` 和离线快照的 `observations` 返回两个可空字段。血糖图读取逐次记录，`health/statistics` 保留原汇总语义。手动录入不发送 MQTT 消息。
 
 ## 编辑与删除血糖仪记录
 
@@ -162,7 +162,7 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 
 - `PUT` 使用上方血糖请求格式，完整替换展示值、时间、时段、餐次和备注。时段与餐次均省略或传 `null` 时清除标注。返回统一指标记录，来源仍为设备。
 - `DELETE` 返回 204。记录从指标查询、统计及后续离线快照移除。数据库保留原始读数、设备时间、指纹和审计信息。同一设备重传原记录时仍确认接收，不覆盖修正或恢复已删除记录。
-- 数据库版本 9 新增可空字段。版本 10 放宽手动记录和血糖仪记录的时段约束，允许标注餐前，保留已有标注。已有血糖无需重新导入。成员绑定仍使用原测量时间，编辑和删除均不向血糖仪发送指令。
+- 数据库版本 9 新增可空字段。版本 10 放宽手动记录和血糖仪记录的时段约束，允许标注餐前。版本 11 新增间隔未知的餐后时段，保留已有标注。已有血糖无需重新导入。成员绑定仍使用原测量时间，编辑和删除均不向血糖仪发送指令。
 
 ## 自动备份 API
 
@@ -175,5 +175,6 @@ Web URL 的 `period` 支持 `7`（最近 7 天）、`week`（本周）、`month`
 - 创建测量设备使用 `profile=roche-accu-chek-guide`、`model=Accu-Chek Guide`，指定广播地址与地址类型。服务端检查采集端的 profiles 声明。单人设备固定使用 `user_slot=1`，由成员绑定的有效期决定历史归属。
 - `import_history` 仅在新增智航时可用。API 省略默认为 false，页面默认勾选。选择导入时首次 device_bind prepare 发送空基线，首次成功 commit 后清除此选择。其他绑定和数据重置必须得到完整快照才能准备基线。采集端本地 `POST /guide-pin` 从 0.3.16 起仅在显式智航配对期间接受一次六位数字，暂存于内存，待匹配连接请求输入后提交。断开、超时或结束即清除。GET 返回配对进度及事件状态码，不包含配对码。格式错误返回 400，无任务或重复提交返回 409，详见 [本机 OpenAPI](../firmware/openapi.json)。
 - 蓝牙使用 [Glucose Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/GLS_v1.0.1/out/en/index-en.html)。先枚举主服务，限定特征和描述符搜索范围为唯一的 0x1808，不使用私有服务下同编号的控制点。启用测量 2A18、可选上下文 2A34 通知和 2A52 指示。RACP 发送 `04 01` 查询总数，非空时发送 `01 01` 请求全部读数。最多 720 条。仅完整响应计数一致时替换待上传快照。首次推送与历史返回按序号和基准时间合并。采集器不写仪器时钟，不请求删除历史。
-- 复用 MQTT v2 measurements、acks 和现有实例、绑定、数据代次。raw_hex 是原始 2A18 小端字节，服务端按设备时区解析基准时间与有符号分钟偏移、SFLOAT 和浓度单位，统一保存 mmol/L。拒绝质控液、特殊值、无效日期及故障读数。上下文不参与去重或时段推断。
+- 复用 MQTT v2 measurements、acks 和现有实例、绑定、数据代次。raw_hex 是原始 2A18 小端字节，服务端按设备时区解析基准时间与有符号分钟偏移、SFLOAT 和浓度单位，统一保存 mmol/L。拒绝质控液、特殊值、无效日期及故障读数。原始测量和去重指纹不包含上下文。
+- 固件 0.3.20 起，采集器按序号匹配声明带上下文的 2A18 与 2A34，仅把 [Meal 字段](https://btprodspecificationrefs.blob.core.windows.net/gatt-specification-supplement/GATT_Specification_Supplement.pdf#page=115) 的已知值放入 MQTT v2 可选整数 `glucose_meal_code`。1 对应 `before_meal`，2 对应 `after_meal`，3 对应 `fasting`。缺失、异常或无法匹配时省略，读数照常上传。带标记的消息 ID 包含标记以区分不同报文。服务端仅在首次插入智航读数且上下文标志有效时设置时段，不推断早午晚餐或具体小时数，不补写旧记录或覆盖用户编辑。
 - 完整快照分批进入持久队列，队列已有 48 条时暂停追加智航数据，为其他设备留出空间。重启时可重放待上传文件。已排队进度与服务端 ACK 分离。补采清除已排队快照，保留基线及服务端历史。服务端按设备 UUID、原始序号和基准时间（raw[1:10]）计算唯一指纹，跨消息 ID 和上下文标志变化去重。对应健康指标为 `blood_glucose`、`source=device`，复用健康查询和离线快照。

@@ -105,7 +105,7 @@ const pages: PageDef[] = [
     group: "health",
     icon: Droplet,
     iconAccent: "text-cyan-600",
-    description: "查看空腹、餐前和餐后 1、2、3 小时的血糖变化",
+    description: "查看空腹、餐前和餐后各时段的血糖变化",
   },
   {
     id: "waist",

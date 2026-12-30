@@ -38,24 +38,26 @@ test("glucose chart preserves raw points and colors when selecting a time slot",
     reading(7, undefined, 5.3),
     { ...reading(8, null, 65), kind: "weight" },
     { ...reading(9, "before_meal", 5.7), meal: "lunch" },
+    { ...reading(10, "after_meal", 7.3), source: "device" },
   ];
   const all = glucoseView(rows, "");
   assert.deepEqual(
     all.series.map((s) => s.name),
-    ["空腹", "餐前", "餐一", "餐二", "餐三", "未标注"],
+    ["空腹", "餐前", "餐后", "餐一", "餐二", "餐三", "未标注"],
   );
-  assert.equal(new Set(all.series.map((s) => s.color)).size, 6);
+  assert.equal(new Set(all.series.map((s) => s.color)).size, 7);
   assert.equal(glucoseTiming(rows[6]).name, "未标注");
   const before = glucoseView(rows, "before_meal");
   assert.deepEqual(before.readings, [rows[8]]);
   assert.deepEqual(before.series, [all.series[1]]);
   assert.equal(normalizeSearch("glucose_timing=before_meal"), "glucose_timing=before_meal");
+  assert.deepEqual(glucoseView(rows, "after_meal").readings, [rows[9]]);
   const filtered = glucoseView(rows, "after_2h");
   assert.deepEqual(
     filtered.readings.map((r) => r.id),
     ["2", "3", "4"],
   );
-  assert.deepEqual(filtered.series, [all.series[3]]);
+  assert.deepEqual(filtered.series, [all.series[4]]);
   assert.deepEqual(
     filtered.series[0].data.map((p) => p[1]),
     [6.5, 7.2, 7.8],

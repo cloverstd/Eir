@@ -18,6 +18,23 @@ type Reading struct {
 	MMol     float64
 }
 
+// Timing only accepts SIG Meal codes on measurements that announced a
+// matching 0x2A34. A missing or unsupported marker never invalidates a reading.
+func Timing(flags, mealCode byte) *string {
+	if flags&0x10 == 0 {
+		return nil
+	}
+	switch mealCode {
+	case 1:
+		return new("before_meal")
+	case 2:
+		return new("after_meal")
+	case 3:
+		return new("fasting")
+	}
+	return nil
+}
+
 func Parse(raw []byte, loc *time.Location) (Reading, error) {
 	var r Reading
 	invalid := errors.New("invalid Guide glucose measurement")

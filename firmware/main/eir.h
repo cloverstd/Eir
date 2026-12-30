@@ -21,7 +21,8 @@ void event(const std::string &command, const char *type, const char *status,
 std::vector<Device> devices();
 void observe(const Device &, int user, const std::vector<uint8_t> &raw);
 bool file_exists(const std::string &path);
-bool enqueue(const Device &, int user, const std::vector<uint8_t> &raw);
+bool enqueue(const Device &, int user, const std::vector<uint8_t> &raw,
+             uint8_t glucose_meal_code = 0);
 void ble_start();
 void ble_pause_for_ota();
 void ble_command(const std::string &command, const std::string &type,

@@ -556,13 +556,17 @@ const server = http.createServer(async (req, res) => {
     console.log('PASS waist shortcut and navigation, member isolation, latest, 206 points, pagination, custom range and CRUD');
     const meterID = randomUUID();
     const meter = { id: meterID + ':blood_glucose', source_record_id: meterID, member_id: members[0].id,
-      source: 'device', kind: 'blood_glucose', unit: 'mmol/L', value: 5.6, measured_at: '2026-10-15T00:00:37Z' };
+      source: 'device', kind: 'blood_glucose', glucose_timing: 'after_meal', unit: 'mmol/L', value: 5.6, measured_at: '2026-10-15T00:00:37Z' };
     observations.push(meter);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + '/glucose?member_id=' + meter.member_id);
     const imported = page.locator('article').filter({hasText:'血糖仪'});
-    await expect(imported).toContainText('未标注');
+    await page.getByRole('button',{name:'餐后',exact:true}).click();
+    await expect(imported).toContainText('餐后');
+    await expect(page.locator('article')).toHaveCount(1);
+    await page.getByRole('button',{name:'全部',exact:true}).click();
     await imported.getByText('编辑').click();
+    await expect(edit.getByRole('radio',{name:'餐后',exact:true})).toBeChecked();
     await edit.getByLabel('血糖（mmol/L）').fill('6.25');
     await edit.getByText('餐前', {exact:true}).click();
     await edit.getByText('午餐', {exact:true}).click();

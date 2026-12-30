@@ -30,6 +30,7 @@ type Envelope struct {
 	Profile              string `json:"profile"`
 	UserSlot             int    `json:"user_slot"`
 	RawHex               string `json:"raw_hex"`
+	GlucoseMealCode      uint8  `json:"glucose_meal_code,omitempty"`
 	MeasurementSessionID string `json:"measurement_session_id"`
 	CapturedAt           string `json:"captured_at"`
 	ImpedanceRawHex      string `json:"impedance_raw_hex"`
@@ -154,6 +155,7 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 	}
 	raw, decodeRawErr := hex.DecodeString(in.RawHex)
 	var glucose *float64
+	var glucoseTiming *string
 	var reading guide.Reading
 	if profile == guide.Profile {
 		if decodeRawErr != nil || len(raw) < 13 || len(raw) > 17 {
@@ -195,6 +197,7 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 		glucose = &reading.MMol
 		deviceTime = reading.Time.Format(time.DateTime)
 		flags = uint32(raw[0])
+		glucoseTiming = guide.Timing(raw[0], in.GlucoseMealCode)
 		kind, parser = "blood_glucose", guide.ParserVersion
 		fingerprint = fmt.Sprintf("%x", sha256.Sum256(append([]byte("guide/"+in.DeviceID+"/"), raw[1:10]...)))
 	} else {
@@ -218,7 +221,7 @@ func (s *Store) Ingest(ctx context.Context, collector string, payload []byte) (A
 		}
 	}
 
-	e = tx.QueryRow(ctx, `INSERT INTO measurements(fingerprint,device_id,collector_id,user_slot,record_sequence,device_time,measured_at,timezone,member_id,raw_data,parser_version,raw_flags,source_collector_id,source_device_name,kind,glucose_mmol) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$3,(SELECT name FROM devices WHERE id=$2),$13,$14) ON CONFLICT(fingerprint) DO NOTHING RETURNING id::text`, fingerprint, in.DeviceID, collector, in.UserSlot, sequence, deviceTime, measured, zone, member, raw, parser, int64(flags), kind, glucose).Scan(&measurementID)
+	e = tx.QueryRow(ctx, `INSERT INTO measurements(fingerprint,device_id,collector_id,user_slot,record_sequence,device_time,measured_at,timezone,member_id,raw_data,parser_version,raw_flags,source_collector_id,source_device_name,kind,glucose_mmol,glucose_timing) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$3,(SELECT name FROM devices WHERE id=$2),$13,$14,$15) ON CONFLICT(fingerprint) DO NOTHING RETURNING id::text`, fingerprint, in.DeviceID, collector, in.UserSlot, sequence, deviceTime, measured, zone, member, raw, parser, int64(flags), kind, glucose, glucoseTiming).Scan(&measurementID)
 	fresh := e == nil
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = tx.QueryRow(ctx, "SELECT id::text FROM measurements WHERE fingerprint=$1", fingerprint).Scan(&measurementID)

@@ -54,7 +54,7 @@ func ValidateGlucose(kind string, timing, meal *string) error {
 		if meal != nil {
 			return errors.New("空腹血糖不能填写餐次")
 		}
-	case "before_meal", "after_1h", "after_2h", "after_3h":
+	case "before_meal", "after_meal", "after_1h", "after_2h", "after_3h":
 		if meal != nil && *meal != "breakfast" && *meal != "lunch" && *meal != "dinner" {
 			return errors.New("无效餐次")
 		}

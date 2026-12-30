@@ -4,6 +4,7 @@ import type { ChartSeries } from "./chartDomain";
 export const glucoseTimings = [
   { id: "fasting", name: "空腹", color: "#2563eb" },
   { id: "before_meal", name: "餐前", color: "#db2777" },
+  { id: "after_meal", name: "餐后", color: "#0e7490" },
   { id: "after_1h", name: "餐一", color: "#ea780c" },
   { id: "after_2h", name: "餐二", color: "#059669" },
   { id: "after_3h", name: "餐三", color: "#7c3aed" },
