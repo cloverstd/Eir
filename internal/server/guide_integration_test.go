@@ -127,12 +127,12 @@ func TestGuideBackfillIntegration(t *testing.T) {
 	input["kind"] = "blood_glucose"
 	input["glucose_timing"], input["meal"] = "fasting", "lunch"
 	request("PUT", path, input, 400)
-	input["glucose_timing"] = "after_2h"
+	input["glucose_timing"] = "before_meal"
 	check := func(row map[string]any) {
 		t.Helper()
 		stamp, err := time.Parse(time.RFC3339, row["measured_at"].(string))
 		if err != nil || stamp.UTC().Format(time.RFC3339) != at || row["source_record_id"] != id || row["source"] != "device" ||
-			row["value"] != 6.25 || row["glucose_timing"] != "after_2h" || row["meal"] != "lunch" || row["notes"] != input["notes"] {
+			row["value"] != 6.25 || row["glucose_timing"] != "before_meal" || row["meal"] != "lunch" || row["notes"] != input["notes"] {
 			t.Fatal(row)
 		}
 	}

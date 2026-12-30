@@ -21,7 +21,7 @@ export function GlucoseFields({ record }: { record: Row | null }) {
     <div className="col-span-full space-y-4">
       <fieldset>
         <legend className="mb-2 text-sm font-medium">测量时段</legend>
-        <div className={`grid gap-1.5 ${device ? "grid-cols-5" : "grid-cols-4"}`}>
+        <div className={`grid gap-1.5 ${device ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-5"}`}>
           {choices.map((t) => (
             <label className={choiceClass} key={t.id}>
               <input
@@ -90,7 +90,7 @@ export function GlucoseFilter({
     <div
       role="group"
       aria-label="筛选血糖时段"
-      className="grid grid-cols-5 gap-1"
+      className="grid grid-cols-6 gap-1"
     >
       {[{ id: "", name: "全部", color: "" }, ...glucoseTimings].map((t) => (
         <Button

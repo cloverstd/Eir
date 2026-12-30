@@ -33,7 +33,7 @@ func TestBirthPrecision(t *testing.T) {
 
 func TestGlucoseTiming(t *testing.T) {
 	fasting, meal, invalid := "fasting", "dinner", "unknown"
-	for _, timing := range []string{"after_1h", "after_2h", "after_3h"} {
+	for _, timing := range []string{"before_meal", "after_1h", "after_2h", "after_3h"} {
 		for _, m := range []*string{nil, &meal} {
 			if err := ValidateGlucose("blood_glucose", &timing, m); err != nil {
 				t.Fatal(err)
@@ -50,6 +50,7 @@ func TestGlucoseTiming(t *testing.T) {
 		{"blood_glucose", &fasting, &meal, false},
 		{"blood_glucose", nil, &meal, false},
 		{"blood_glucose", &invalid, nil, false},
+		{"blood_glucose", new("before_meal"), &invalid, false},
 		{"blood_glucose", new("after_1h"), &invalid, false},
 		{"waist", &fasting, nil, false},
 		{"weight", nil, &meal, false},

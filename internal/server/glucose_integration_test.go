@@ -61,6 +61,12 @@ func TestGlucoseObservationsIntegration(t *testing.T) {
 	if row := request("PUT", path+"/"+id, input, 200); row["meal"] != "breakfast" || row["glucose_timing"] != "after_2h" {
 		t.Fatal(row)
 	}
+	input["glucose_timing"] = "before_meal"
+	input["meal"] = "dinner"
+	if row := request("PUT", path+"/"+id, input, 200); row["glucose_timing"] != "before_meal" || row["meal"] != "dinner" {
+		t.Fatal(row)
+	}
+	delete(input, "meal")
 	input["glucose_timing"] = "fasting"
 	for _, r := range []map[string]any{first, legacy} {
 		row := request("PUT", path+"/"+r["id"].(string), input, 200)

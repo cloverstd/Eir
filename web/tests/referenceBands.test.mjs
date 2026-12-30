@@ -30,7 +30,7 @@ test("pressure has separate adult systolic and diastolic bands", () => {
 
 test("glucose requires an explicit supported timing even for a single series", () => {
   const ref = (timing) => personalReference("blood_glucose", adult, timing);
-  for (const timing of ["", "after_1h", "after_3h", "unmarked", "other"])
+  for (const timing of ["", "before_meal", "after_1h", "after_3h", "unmarked", "other"])
     assert.equal(ref(timing), undefined);
   assert.deepEqual(ref("fasting").band, [3.9, 6.1]);
   assert.deepEqual(ref("after_2h").band, [3.9, 7.8]);

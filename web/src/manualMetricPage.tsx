@@ -40,13 +40,13 @@ type Props = {
 
 function GlucoseCards({ byTiming }: { byTiming: Map<string, Row> }) {
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-6 gap-2 sm:grid-cols-5 sm:gap-3">
       {glucoseTimings.map((slot) => {
         const row = byTiming.get(slot.id);
         return (
           <Card
             key={slot.id}
-            className="health-card gap-1 px-3.5 py-3.5 sm:px-5"
+            className="health-card col-span-2 gap-1 px-2 py-3.5 max-sm:nth-[-n+2]:col-span-3 sm:col-span-1 sm:px-3"
           >
             <div className="flex items-center gap-1.5 text-sm font-medium">
               <span

@@ -71,7 +71,7 @@ const http = require("node:http"),
         member_id: m.id,
         kind: "blood_glucose",
         value: 6.5 + i,
-        glucose_timing: "after_2h",
+        glucose_timing: i === 0 ? "before_meal" : "after_2h",
         meal: "lunch",
         unit: "mmol/L",
         measured_at: now,
@@ -255,6 +255,8 @@ const http = require("node:http"),
       page.getByRole("img", { name: "成员甲的血糖趋势" }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "记录血糖" })).toBeDisabled();
+    await page.getByRole("button", { name: "餐前", exact: true }).click();
+    await expect(page.locator("article")).toContainText("餐前 · 午餐");
     await page.getByRole("button", { name: "空腹", exact: true }).click();
     await expect(page.getByText("合成血糖0")).toHaveCount(0);
     await expect(page.getByText(/最新血糖/)).toContainText("6.5");
